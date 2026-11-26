@@ -1,6 +1,7 @@
 "use client";
 
-import { LoadingState } from "@/components/ui/loading-state";
+import { LoadingStatus, Skeleton } from "@/components/ui/loading";
+import { PackagesListLoading } from "./logistics-loading";
 
 import Link from "next/link";
 import { useState } from "react";
@@ -86,7 +87,9 @@ export function LogisticsPackagesScreen({ initialQuery }: { initialQuery: Packag
   }
 
   const rows = data?.rows ?? [];
-  const counts = data?.counts ?? { all: 0, pending: 0, preparing: 0, sent: 0, received: 0 };
+  const counts = data?.counts;
+  const showSentFilter = (counts?.sent ?? 0) > 0 || filterDraft.filter === "sent";
+  const renderCount = (key: keyof PackageList["counts"]) => counts?.[key] ?? (loading ? <Skeleton className="loading-count" /> : null);
   const filtered = queryState.filter !== "all" || queryState.pendingOnly || !!queryState.search;
   const visibleCount = Math.min((queryState.page + 1) * 20, data?.pagination.total ?? 0);
   const currentSort = sortOptions.find(option => option.value === queryState.sort)?.label ?? "Mais recentes";
@@ -151,20 +154,20 @@ export function LogisticsPackagesScreen({ initialQuery }: { initialQuery: Packag
 
       <nav className="orders-package-counts" aria-label="Filtros rápidos de pacotes">
         <button type="button" className={queryState.filter === "all" && !queryState.pendingOnly ? "selected" : ""} onClick={() => updateQuery({ ...queryState, filter: "all", pendingOnly: false, page: 0 })} aria-pressed={queryState.filter === "all" && !queryState.pendingOnly}>
-          <span>Todos</span><strong>{counts.all}</strong>
+          <span>Todos</span><strong>{renderCount("all")}</strong>
         </button>
         <button type="button" className={queryState.pendingOnly || queryState.filter === "pending" ? "selected" : ""} onClick={() => {
           if (queryState.filter === "pending") updateQuery({ ...queryState, filter: "all", pendingOnly: false, page: 0 });
           else updatePendingOnly(!queryState.pendingOnly);
         }} aria-pressed={queryState.pendingOnly || queryState.filter === "pending"}>
           <span className="orders-package-count-dot" aria-hidden="true" />
-          <span className="orders-package-pending-label-desktop">Com pendências</span><span className="orders-package-pending-label-mobile">Pendências</span><strong>{counts.pending}</strong>
+          <span className="orders-package-pending-label-desktop">Com pendências</span><span className="orders-package-pending-label-mobile">Pendências</span><strong>{renderCount("pending")}</strong>
         </button>
         <button type="button" className={queryState.filter === "preparing" ? "selected" : ""} onClick={() => updateFilter(queryState.filter === "preparing" ? "all" : "preparing")} aria-pressed={queryState.filter === "preparing"}>
-          <span>Em montagem</span><strong>{counts.preparing}</strong>
+          <span>Em montagem</span><strong>{renderCount("preparing")}</strong>
         </button>
         <button type="button" className={`orders-package-received-filter${queryState.filter === "received" ? " selected" : ""}`} onClick={() => updateFilter(queryState.filter === "received" ? "all" : "received")} aria-pressed={queryState.filter === "received"}>
-          <span>Recebidos</span><strong>{counts.received}</strong>
+          <span>Recebidos</span><strong>{renderCount("received")}</strong>
         </button>
       </nav>
 
@@ -181,9 +184,11 @@ export function LogisticsPackagesScreen({ initialQuery }: { initialQuery: Packag
           <Button type="button" variant="outline" onClick={() => void list.refetch()}>Tentar novamente</Button>
         </div>
       )}
-      {loading && <LoadingState label="Carregando pacotes…" rows={3} />}
+      {loading && <PackagesListLoading paused={list.isPaused} />}
+      {data && list.isPaused ? <LoadingStatus>Aguardando conexão…</LoadingStatus>
+        : (list.isPlaceholderData || list.isRefetching) && <LoadingStatus className="loading-refresh">Atualizando pacotes…</LoadingStatus>}
 
-      {!list.isPlaceholderData && data && !rows.length && (
+      {!list.isPlaceholderData && !list.isError && data && !rows.length && (
         <div className="orders-package-empty">
           <h2>{filtered ? "Nenhum pacote encontrado" : "Nenhum pacote por aqui ainda"}</h2>
           <p>{filtered ? "Ajuste a busca ou os filtros para ver outros pacotes." : "Monte um pacote com unidades que já estão disponíveis em Pedidos."}</p>
@@ -194,7 +199,7 @@ export function LogisticsPackagesScreen({ initialQuery }: { initialQuery: Packag
         </div>
       )}
 
-      <div className="orders-package-table-wrap" aria-busy={loading || list.isPlaceholderData}>
+      <div className="orders-package-table-wrap" aria-busy={list.isFetching}>
         {!!rows.length && <div className="orders-package-table-head" aria-hidden="true"><span>Pacote</span><span>Logística</span><span>Custos e pendências</span><span /> </div>}
         <div className="orders-package-table" inert={list.isPlaceholderData}>
           {rows.map(row => {
@@ -246,14 +251,14 @@ export function LogisticsPackagesScreen({ initialQuery }: { initialQuery: Packag
         </nav>
       )}
 
-      <OrdersBottomSheet title="Filtros" open={filterOpen} onOpenChange={setFilterOpen} className={`orders-package-filter-sheet${counts.sent > 0 || filterDraft.filter === "sent" ? " has-sent" : ""}`}>
+      <OrdersBottomSheet title="Filtros" open={filterOpen} onOpenChange={setFilterOpen} className={`orders-package-filter-sheet${showSentFilter ? " has-sent" : ""}`}>
         <div className="orders-package-sheet-content">
           <fieldset className="orders-package-sheet-stages">
             <legend>Situação</legend>
-            <label><input type="radio" name="package-stage-filter" value="all" checked={filterDraft.filter === "all"} onChange={() => setFilterDraft({ ...filterDraft, filter: "all" })} /><span>Todos os pacotes</span><strong>{counts.all}</strong></label>
-            <label><input type="radio" name="package-stage-filter" value="preparing" checked={filterDraft.filter === "preparing"} onChange={() => setFilterDraft({ ...filterDraft, filter: "preparing" })} /><span>Em montagem</span><strong>{counts.preparing}</strong></label>
-            {(counts.sent > 0 || filterDraft.filter === "sent") && <label><input type="radio" name="package-stage-filter" value="sent" checked={filterDraft.filter === "sent"} onChange={() => setFilterDraft({ ...filterDraft, filter: "sent" })} /><span>A caminho</span><strong>{counts.sent}</strong></label>}
-            <label><input type="radio" name="package-stage-filter" value="received" checked={filterDraft.filter === "received"} onChange={() => setFilterDraft({ ...filterDraft, filter: "received" })} /><span>Recebidos</span><strong>{counts.received}</strong></label>
+            <label><input type="radio" name="package-stage-filter" value="all" checked={filterDraft.filter === "all"} onChange={() => setFilterDraft({ ...filterDraft, filter: "all" })} /><span>Todos os pacotes</span><strong>{renderCount("all")}</strong></label>
+            <label><input type="radio" name="package-stage-filter" value="preparing" checked={filterDraft.filter === "preparing"} onChange={() => setFilterDraft({ ...filterDraft, filter: "preparing" })} /><span>Em montagem</span><strong>{renderCount("preparing")}</strong></label>
+            {showSentFilter && <label><input type="radio" name="package-stage-filter" value="sent" checked={filterDraft.filter === "sent"} onChange={() => setFilterDraft({ ...filterDraft, filter: "sent" })} /><span>A caminho</span><strong>{renderCount("sent")}</strong></label>}
+            <label><input type="radio" name="package-stage-filter" value="received" checked={filterDraft.filter === "received"} onChange={() => setFilterDraft({ ...filterDraft, filter: "received" })} /><span>Recebidos</span><strong>{renderCount("received")}</strong></label>
           </fieldset>
           <div className="orders-package-sheet-pending">
             <label htmlFor="packages-pending-only"><span>Pendências</span><span>Somente com pendências</span></label>

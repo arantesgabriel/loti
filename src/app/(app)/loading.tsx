@@ -1,5 +1,5 @@
-import { LoadingState } from "@/components/ui/loading-state";
+import { LoadingStatus } from "@/components/ui/loading";
 
 export default function Loading() {
-  return <LoadingState label="Carregando página…" rows={3} />;
+  return <LoadingStatus className="loading-refresh">Carregando página…</LoadingStatus>;
 }

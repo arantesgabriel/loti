@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Copy, Mail, Percent, Plus, RotateCw, Share2, Users } from "lucide-react";
 import { toast } from "sonner";
 import type { GroupData } from "@/lib/domain/invitations";
 import { Avatar } from "./shared";
 import { Button } from "./ui/button";
+import { LoadingStatus, PendingLabel } from "./ui/loading";
 import { Confirm, Surface } from "./ui/surface";
 import { basisPointsFromPercent, costRequest, percentInputFromBasisPoints } from "./packages/package-cost-client";
 
@@ -21,60 +22,68 @@ export function GroupScreen({ initialData }: { initialData: GroupData }) {
   const [link, setLink] = useState("");
   const [expires, setExpires] = useState("");
   const [action, setAction] = useState<{ id: string; email: string; kind: "issue" | "revoke" } | null>(null);
-  const [pixPercent, setPixPercent] = useState("1.00");
-  const [cardPercent, setCardPercent] = useState("5.00");
+  const [pixPercent, setPixPercent] = useState("");
+  const [cardPercent, setCardPercent] = useState("");
+  const [settingsRead, setSettingsRead] = useState<{ workspaceId: string; error?: string } | null>(null);
+  const [settingsRetry, retrySettings] = useState(0);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [settingsError, setSettingsError] = useState("");
+  const savingSettings = useRef(false);
+  const modifyingInvites = useRef(false);
+  const workspaceId = data.workspace?.id;
+  const settingsResult = settingsRead?.workspaceId === workspaceId ? settingsRead : null;
+  const settingsLoading = !!workspaceId && !settingsResult;
+  const settingsReady = !!settingsResult && !settingsResult.error;
 
   useEffect(() => {
-    let active = true;
-    const workspaceId = data.workspace?.id;
-    if (!workspaceId) return () => { active = false; };
-
-    void costRequest<{ pixBps: number; cardBps: number }>("/api/cost-settings", undefined, workspaceId).then(result => {
-      if (!active || !result.ok || !result.data) return;
-      setPixPercent(percentInputFromBasisPoints(result.data.pixBps));
-      setCardPercent(percentInputFromBasisPoints(result.data.cardBps));
+    if (!workspaceId) return;
+    const request = new AbortController();
+    void costRequest<{ pixBps: number; cardBps: number }>("/api/cost-settings", undefined, workspaceId, request.signal).then(result => {
+      if (request.signal.aborted) return;
+      if (result.ok && result.data) {
+        setPixPercent(percentInputFromBasisPoints(result.data.pixBps));
+        setCardPercent(percentInputFromBasisPoints(result.data.cardBps));
+        setSettingsRead({ workspaceId });
+      } else {
+        setSettingsRead({ workspaceId, error: result.error ?? "Não foi possível carregar as taxas." });
+      }
     });
-
-    return () => { active = false; };
-  }, [data.workspace?.id]);
+    return () => request.abort();
+  }, [workspaceId, settingsRetry]);
 
   const pending = data.invitations.filter(invitation => invitation.state === "pending");
 
   async function saveCostSettings(event: React.FormEvent) {
     event.preventDefault();
-    setSettingsBusy(true);
+    if (!settingsReady || !workspaceId || savingSettings.current) return;
     setSettingsError("");
 
     const pixBps = basisPointsFromPercent(pixPercent);
     const cardBps = basisPointsFromPercent(cardPercent);
     if (pixBps === null || cardBps === null) {
       setSettingsError("Informe percentuais entre 0% e 100%, com até duas casas decimais.");
-      setSettingsBusy(false);
       return;
     }
-
-    const workspaceId = data.workspace?.id;
-    if (!workspaceId) {
-      setSettingsError("Não foi possível identificar o espaço ativo. Atualize a página e tente novamente.");
+    savingSettings.current = true;
+    setSettingsBusy(true);
+    try {
+      const result = await costRequest<{ pixBps: number; cardBps: number }>("/api/cost-settings", { pixBps, cardBps }, workspaceId);
+      if (result.ok && result.data) {
+        setPixPercent(percentInputFromBasisPoints(result.data.pixBps));
+        setCardPercent(percentInputFromBasisPoints(result.data.cardBps));
+        toast.success("Taxas padrão atualizadas");
+      } else {
+        setSettingsError(result.error ?? "Não foi possível salvar as taxas.");
+      }
+    } finally {
+      savingSettings.current = false;
       setSettingsBusy(false);
-      return;
     }
-
-    const result = await costRequest<{ pixBps: number; cardBps: number }>("/api/cost-settings", { pixBps, cardBps }, workspaceId);
-    if (result.ok && result.data) {
-      setPixPercent(percentInputFromBasisPoints(result.data.pixBps));
-      setCardPercent(percentInputFromBasisPoints(result.data.cardBps));
-      toast.success("Taxas padrão atualizadas");
-    } else {
-      setSettingsError(result.error ?? "Não foi possível salvar as taxas.");
-    }
-
-    setSettingsBusy(false);
   }
 
   async function mutate(body: unknown) {
+    if (modifyingInvites.current) return;
+    modifyingInvites.current = true;
     setBusy(true);
     setError("");
     try {
@@ -106,6 +115,7 @@ export function GroupScreen({ initialData }: { initialData: GroupData }) {
     } catch {
       setError("Não foi possível conectar. Tente novamente.");
     } finally {
+      modifyingInvites.current = false;
       setBusy(false);
     }
   }
@@ -225,16 +235,21 @@ export function GroupScreen({ initialData }: { initialData: GroupData }) {
             </div>
           </header>
 
-          <form className="group-fees-form" onSubmit={event => void saveCostSettings(event)} aria-busy={settingsBusy}>
+          {settingsLoading && <LoadingStatus>Carregando taxas…</LoadingStatus>}
+          {settingsResult?.error && <div role="alert" className="group-fees-error">
+            <p>{settingsResult.error}</p>
+            <Button type="button" variant="outline" onClick={() => { setSettingsRead(null); retrySettings(count => count + 1); }}>Tentar novamente</Button>
+          </div>}
+          <form className="group-fees-form" onSubmit={event => void saveCostSettings(event)} aria-busy={settingsLoading || settingsBusy}>
             <label htmlFor="group-pix-rate">Pix (%)
-              <input id="group-pix-rate" type="number" min="0" max="100" step="0.01" inputMode="decimal" value={pixPercent} onChange={event => setPixPercent(event.target.value)} aria-describedby="group-fees-description" />
+              <input id="group-pix-rate" type="number" min="0" max="100" step="0.01" inputMode="decimal" value={settingsReady ? pixPercent : ""} disabled={!settingsReady || settingsBusy} onChange={event => setPixPercent(event.target.value)} aria-describedby="group-fees-description" />
             </label>
             <label htmlFor="group-card-rate">Cartão (%)
-              <input id="group-card-rate" type="number" min="0" max="100" step="0.01" inputMode="decimal" value={cardPercent} onChange={event => setCardPercent(event.target.value)} aria-describedby="group-fees-description" />
+              <input id="group-card-rate" type="number" min="0" max="100" step="0.01" inputMode="decimal" value={settingsReady ? cardPercent : ""} disabled={!settingsReady || settingsBusy} onChange={event => setCardPercent(event.target.value)} aria-describedby="group-fees-description" />
             </label>
             {settingsError && <p className="error group-fees-error" role="alert">{settingsError}</p>}
-            <Button className="group-fees-save" type="submit" disabled={settingsBusy}>
-              {settingsBusy ? "Salvando…" : "Salvar taxas"}
+            <Button className="group-fees-save" type="submit" aria-busy={settingsBusy} disabled={settingsBusy || !settingsReady}>
+              <PendingLabel pending={settingsBusy} label="Salvando…">Salvar taxas</PendingLabel>
             </Button>
           </form>
         </section>
@@ -257,7 +272,7 @@ export function GroupScreen({ initialData }: { initialData: GroupData }) {
         <label htmlFor="group-invite-email">Email da pessoa</label>
         <input id="group-invite-email" type="email" required autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} />
         {error && <p className="error" role="alert">{error}</p>}
-        <Button type="submit" disabled={busy}>{busy ? "Gerando…" : "Gerar link de convite"}</Button>
+        <Button type="submit" aria-busy={busy} disabled={busy}><PendingLabel pending={busy} label="Gerando…">Gerar link de convite</PendingLabel></Button>
       </form>}
     </Surface>
 

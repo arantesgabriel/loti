@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { ArrowUp, Check, CircleCheck, CircleAlert, Clock3, ImageIcon, LoaderCircle, ShieldCheck } from "lucide-react";
+import { ProcessLoading } from "@/components/ui/loading";
 import "./qc-import-progress.css";
 
 export type QcTransferPhoto = {
@@ -28,7 +29,7 @@ export function QcImportProgress({ photos: importPhotos, activeSourceId, importe
   const processed = ready + failed;
   const percent = count ? Math.round(processed / count * 100) : 0;
   const success = complete && !failed && !pending && ready > 0 && ready === count;
-  const empty = count === 0;
+  const empty = count === 0 && (photos !== null || !busy);
   const title = empty ? "Nenhuma foto vinculada para importar" : busy ? "Processando suas fotos" : success ? "Importação concluída" : error ? "Importação interrompida" : "Importação parcial";
   const detail = empty ? "Selecione um produto com fotos de QC na etapa de vínculos para iniciar a importação." : busy ? <>Estamos importando e associando as imagens do QC.<br/>Isso pode levar alguns segundos.</> : success ? `${ready} ${ready === 1 ? "foto foi importada e associada" : "fotos foram importadas e associadas"} com sucesso.` : "As fotos concluídas estão salvas. Confira abaixo o que ainda precisa de atenção.";
 
@@ -40,12 +41,11 @@ export function QcImportProgress({ photos: importPhotos, activeSourceId, importe
         <span className="qc-transfer-art-badge">{success ? <Check size={22}/> : empty ? <ImageIcon size={20}/> : error || failed ? <CircleAlert size={22}/> : <ArrowUp size={22}/>}</span>
       </div>
       <h3>{title}</h3><p>{detail}</p>
-      {!empty && <span className="sr-only">{processed} de {count} fotos processadas. {percent}%.</span>}
     </div>
     {!empty && <>
       <div className="qc-transfer-progress">
-        <div><strong>{processed} de {count} fotos processadas</strong><strong>{percent}%</strong></div>
-        <div className="qc-transfer-track" role="progressbar" aria-label="Progresso da importação QC" aria-valuemin={0} aria-valuemax={count} aria-valuenow={processed} aria-valuetext={`${processed} de ${count} fotos processadas`}><span style={{ width: `${percent}%` }}/></div>
+        {photos && <div><strong>{processed} de {count} fotos processadas</strong><strong>{percent}%</strong></div>}
+        {(photos || busy) && <ProcessLoading label="Progresso da importação QC" progress={photos ? { completed: processed, total: count } : undefined} />}
       </div>
       <ul className="qc-transfer-list" aria-label="Fotos da importação QC" aria-busy={busy} tabIndex={0}>
         {photos === null ? <li className="qc-transfer-loading"><LoaderCircle size={16} className="qc-transfer-spinner" aria-hidden="true"/>Carregando a lista de fotos…</li> : photos.map((photo, index) => {

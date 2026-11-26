@@ -295,6 +295,7 @@
 .orders-package-empty>div{display:flex;justify-content:center;flex-wrap:wrap;gap:9px;margin-top:8px}
 .orders-package-empty>div .button{min-height:42px}
 @media(max-width:1100px){
+  .orders-package-tools{grid-template-columns:minmax(0,1fr) 144px 160px}
   .orders-package-table-head{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .orders-package-card{grid-template-columns:minmax(0,1fr) minmax(130px,auto);gap:12px 18px;padding:15px 16px}
   .orders-package-identity{grid-column:1/-1}

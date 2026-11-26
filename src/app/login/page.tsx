@@ -1,17 +1,20 @@
 "use client";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useTransition, type FormEvent } from "react";
 import { useForm } from "react-hook-form";
 import { Bookmark, Eye, EyeOff, LockKeyhole } from "lucide-react";
 import { loginDestination } from "@/lib/auth/redirect";
 import { authClient } from "@/lib/auth/client";
 import { Button } from "@/components/ui/button";
+import { PendingLabel } from "@/components/ui/loading";
 import { LoginStoriesCarousel } from "@/components/login/login-stories-carousel";
 import "./login.css";
 export default function Login() {
   const router = useRouter();
   const { register, handleSubmit, formState: { isSubmitting } } = useForm<{ email: string; password: string }>();
+  const [navigating, startNavigation] = useTransition();
+  const submitting = useRef(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -22,9 +25,25 @@ export default function Login() {
   }, []);
   async function login(values: { email: string; password: string }) {
     setError("");
-    try { const result = await authClient.signIn.email(values); if (result.error) { setError(result.error.status === 429 ? "Muitas tentativas. Aguarde um pouco e tente novamente." : "Email ou senha incorretos."); return; } router.replace(loginDestination(new URLSearchParams(window.location.search).get("returnTo"))); router.refresh(); }
+    try {
+      const result = await authClient.signIn.email(values);
+      if (result.error) { setError(result.error.status === 429 ? "Muitas tentativas. Aguarde um pouco e tente novamente." : "Email ou senha incorretos."); return; }
+      const destination = loginDestination(new URLSearchParams(window.location.search).get("returnTo"));
+      startNavigation(() => { router.replace(destination); router.refresh(); });
+    }
     catch { setError("Não foi possível conectar. Tente novamente."); }
   }
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting.current || navigating) return;
+    submitting.current = true;
+    try {
+      await handleSubmit(login)(event);
+    } finally {
+      submitting.current = false;
+    }
+  }
+  const pending = isSubmitting || navigating;
   return <main className="login-page">
     <div className="login-layout">
       <section className="login-auth-pane" aria-labelledby="login-title">
@@ -35,7 +54,7 @@ export default function Login() {
             <p className="login-subtitle muted">Seus favoritos. A compra de todo mundo.</p>
           </div>
           {notice && <p className="login-session-notice" role="status">{notice}</p>}
-          <form onSubmit={handleSubmit(login)} aria-busy={isSubmitting}>
+          <form onSubmit={submit} aria-busy={pending}>
             <div className="login-field">
               <label htmlFor="login-email">Email</label>
               <input id="login-email" type="email" autoComplete="email" placeholder="seu@email.com" required {...register("email")} />
@@ -51,7 +70,7 @@ export default function Login() {
               <Link className="login-forgot-password" href="/forgot-password">Esqueceu a senha?</Link>
             </div>
             {error && <p className="error" role="alert">{error}</p>}
-            <Button type="submit" disabled={isSubmitting}>{isSubmitting ? "Entrando…" : "Entrar"}</Button>
+            <Button type="submit" aria-busy={pending} disabled={pending}><PendingLabel pending={pending} label="Entrando…">Entrar</PendingLabel></Button>
           </form>
           <p className="login-note muted"><LockKeyhole size={14} aria-hidden="true"/><span>Crie seu espaço pessoal ou entre com o convite do grupo.</span></p>
           <p className="signup-switch muted">Ainda não tem uma conta? <Link href="/signup">Criar conta</Link></p>

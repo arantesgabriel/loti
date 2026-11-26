@@ -1,6 +1,7 @@
 "use client";
 
 import { LoadingState } from "@/components/ui/loading-state";
+import { LoadingStatus, PendingLabel } from "@/components/ui/loading";
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -21,6 +22,27 @@ import { useWorkspace } from "@/components/workspace-provider";
 import type { hubbuyBalanceServices } from "@/lib/domain/hubbuy-balance-services";
 import "./hubbuy-accounts.css";
 
+function useAccountReadRequests(workspaceId: string) {
+  const requests = useRef(new Map<string, AbortController>());
+  useEffect(() => {
+    const pending = requests.current;
+    return () => {
+      for (const request of pending.values()) request.abort();
+      pending.clear();
+    };
+  }, [workspaceId]);
+  return useCallback((key: string) => {
+    const pending = requests.current;
+    pending.get(key)?.abort();
+    const request = new AbortController();
+    pending.set(key, request);
+    return {
+      signal: request.signal,
+      finish() { if (pending.get(key) === request) pending.delete(key); },
+    };
+  }, []);
+}
+
 type Detail = CostTrackingView;
 type Account = Detail["hubbuyAccounts"][number] & { canActivateWithZero?: boolean; canDelete?: boolean; canDiscardIncorrectRegistration?: boolean; deletionBlockReason?: string | null };
 type AccountBalance = { account: Account; ledgerBalanceCnyMinor: number; reconciled: boolean; rights: IndividualRight[]; traceability: PersonBalanceHistory[]; reconciliation: null | { mode: "chronological" | "remainder"; priorActivityDescription: string | null; priorActivityOccurredAt: Date | null; events: { id: string; eventType: "legacy_receipt" | "synthetic_use"; description: string; sourceReference: string | null; amountCnyMinor: number; historicalBrlCents: number; occurredAt: Date; recordedAt: Date | null }[] } };
@@ -37,7 +59,7 @@ export function HubBuyAccountsPanel({ workspaceId, actorId, members, initialAcco
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(initialAccounts.find(account=>account.id===initialAccountId)?.id ?? initialAccounts[0]?.id ?? null);
   const [query, setQuery] = useState("");
   const [balanceErrors, setBalanceErrors] = useState<Record<string, string | null>>({});
-  const [statementErrors, setStatementErrors] = useState<Record<string, string | null>>({});
+  const [statementErrors, setStatementErrors] = useState<Record<string, { message: string; afterSequence?: number } | null>>({});
   const [balanceLoading, setBalanceLoading] = useState<Record<string, boolean>>({});
   const [statementLoading, setStatementLoading] = useState<Record<string, boolean>>({});
   const [createOpen, setCreateOpen] = useState(false);
@@ -67,6 +89,7 @@ export function HubBuyAccountsPanel({ workspaceId, actorId, members, initialAcco
   const createInput = useRef<HTMLInputElement>(null);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
   const menuAction = useRef<(() => void) | null>(null);
+  const startRead = useAccountReadRequests(workspaceId);
 
   useEffect(() => registerWorkspaceDraft("hubbuy-account-editor", createOpen || !!reconcilingId || !!zeroActivation || !!archiveDraft || !!deleteDraft || !!adjustmentDraft || !!topupAccountId), [registerWorkspaceDraft, createOpen, reconcilingId, zeroActivation, archiveDraft, deleteDraft, adjustmentDraft,topupAccountId]);
 
@@ -76,25 +99,31 @@ export function HubBuyAccountsPanel({ workspaceId, actorId, members, initialAcco
   }
 
   const loadBalance = useCallback(async (accountId: string) => {
+    const request = startRead(`balance:${accountId}`);
     setBalanceLoading(current => ({ ...current, [accountId]: true }));
     setBalanceErrors(current => ({ ...current, [accountId]: null }));
-    const result = await costRequest<AccountBalance>(`/api/hubbuy/accounts/${encodeURIComponent(accountId)}`, undefined, workspaceId);
+    const result = await costRequest<AccountBalance>(`/api/hubbuy/accounts/${encodeURIComponent(accountId)}`, undefined, workspaceId, request.signal);
+    request.finish();
+    if (request.signal.aborted) return null;
     if (result.ok && result.data) setBalances(current => ({ ...current, [accountId]: result.data! }));
     else setBalanceErrors(current => ({ ...current, [accountId]: result.error ?? "Não foi possível carregar os direitos da conta." }));
     setBalanceLoading(current => ({ ...current, [accountId]: false }));
     return result.data ?? null;
-  }, [workspaceId]);
+  }, [startRead, workspaceId]);
 
   const loadStatement = useCallback(async (accountId: string, afterSequence?: number) => {
+    const request = startRead(`statement:${accountId}`);
     setStatementLoading(current => ({ ...current, [accountId]: true }));
     setStatementErrors(current => ({ ...current, [accountId]: null }));
     const query = new URLSearchParams({ limit: "10", order: statementOrder, ...(afterSequence === undefined ? {} : { afterSequence: String(afterSequence) }) });
-    const result = await costRequest<Statement>(`/api/hubbuy/accounts/${encodeURIComponent(accountId)}/statement?${query}`, undefined, workspaceId);
+    const result = await costRequest<Statement>(`/api/hubbuy/accounts/${encodeURIComponent(accountId)}/statement?${query}`, undefined, workspaceId, request.signal);
+    request.finish();
+    if (request.signal.aborted) return null;
     if (result.ok && result.data) setStatements(current => ({ ...current, [accountId]: { accountId, entries: [...(afterSequence === undefined ? [] : current[accountId]?.entries ?? []), ...result.data!.entries], nextAfterSequence: result.data!.nextAfterSequence } }));
-    else setStatementErrors(current => ({ ...current, [accountId]: result.error ?? "Não foi possível carregar o extrato." }));
+    else setStatementErrors(current => ({ ...current, [accountId]: { message: result.error ?? "Não foi possível carregar o extrato.", afterSequence } }));
     setStatementLoading(current => ({ ...current, [accountId]: false }));
     return result.data ?? null;
-  }, [statementOrder, workspaceId]);
+  }, [startRead, statementOrder, workspaceId]);
 
   const selectedAccount = accounts.find(account => account.id === selectedAccountId) ?? accounts[0];
   const selectedId = selectedAccount?.id;
@@ -357,7 +386,7 @@ export function HubBuyAccountsPanel({ workspaceId, actorId, members, initialAcco
           </div>}
           </article>
           <section className="hubbuy-statement" aria-labelledby="hubbuy-statement-title">
-            <div className="hubbuy-section-heading"><div><h2 id="hubbuy-statement-title">Extrato da conta</h2><p className="muted">Movimentações registradas nessa conta.</p></div><label className="hubbuy-statement-order">Ordenar por<select value={statementOrder} disabled={!!statementLoading[account.id]} onChange={event => { setStatements({}); setStatementOrder(event.target.value as "asc" | "desc"); }}><option value="desc">Mais recentes primeiro</option><option value="asc">Mais antigas primeiro</option></select></label></div>
+            <div className="hubbuy-section-heading"><div><h2 id="hubbuy-statement-title">Extrato da conta</h2><p className="muted">{statement && statementLoading[account.id] ? <LoadingStatus>Atualizando extrato…</LoadingStatus> : "Movimentações registradas nessa conta."}</p></div><label className="hubbuy-statement-order">Ordenar por<select value={statementOrder} disabled={!!statementLoading[account.id]} onChange={event => setStatementOrder(event.target.value as "asc" | "desc")}><option value="desc">Mais recentes primeiro</option><option value="asc">Mais antigas primeiro</option></select></label></div>
             <div className="hubbuy-statement-scroll" role="region" aria-label="Movimentações da conta" tabIndex={0} aria-busy={!!statementLoading[account.id]}>
               <table><caption className="sr-only">Extrato de {account.label}. Valores em reais são bases históricas.</caption><thead><tr><th scope="col">Data</th><th scope="col">Tipo</th><th scope="col">Descrição</th><th scope="col">Valor (CNY)</th><th scope="col">Base (R$)</th><th scope="col">Saldo após</th></tr></thead><tbody>
                 {statement?.entries.map(entry => <tr key={entry.id}>
@@ -371,8 +400,8 @@ export function HubBuyAccountsPanel({ workspaceId, actorId, members, initialAcco
               </tbody></table>
             </div>
             <p className="hubbuy-statement-mobile-hint muted">Deslize a tabela para ver os valores e o saldo após.</p>
-            {statementErrors[account.id] && <div className="hubbuy-load-error" role="alert"><p>{statementErrors[account.id]}</p><Button variant="outline" size="sm" disabled={statementLoading[account.id]} onClick={() => void loadStatement(account.id, statement?.nextAfterSequence ?? undefined)}>Tentar carregar extrato</Button></div>}
-            {statement?.nextAfterSequence !== null && statement?.nextAfterSequence !== undefined && !statementErrors[account.id] && <Button size="sm" variant="outline" disabled={statementLoading[account.id]} onClick={() => void loadStatement(account.id, statement.nextAfterSequence!)}>{statementLoading[account.id] ? "Carregando…" : "Carregar mais"}</Button>}
+            {statementErrors[account.id] && <div className="hubbuy-load-error" role="alert"><p>{statementErrors[account.id]?.message}</p><Button variant="outline" size="sm" disabled={statementLoading[account.id]} onClick={() => void loadStatement(account.id, statementErrors[account.id]?.afterSequence)}>Tentar carregar extrato</Button></div>}
+            {statement?.nextAfterSequence !== null && statement?.nextAfterSequence !== undefined && !statementErrors[account.id] && <Button size="sm" variant="outline" aria-busy={statementLoading[account.id]} disabled={statementLoading[account.id]} onClick={() => void loadStatement(account.id, statement.nextAfterSequence!)}><PendingLabel pending={!!statementLoading[account.id]} label="Carregando…">Carregar mais</PendingLabel></Button>}
           </section>
         </div>;
       })() : <div className="hubbuy-no-accounts"><Coins size={28} aria-hidden="true"/><h2>Nenhuma conta HubBuy cadastrada.</h2><p className="muted">{personal ? "Adicione sua conta para acompanhar saldo e movimentações." : "Adicione a conta usada pelo grupo para acompanhar saldo e movimentações."}</p><Button variant="soft" onClick={focusCreateAccount}><Plus size={17} aria-hidden="true"/>Adicionar primeira conta</Button></div>}

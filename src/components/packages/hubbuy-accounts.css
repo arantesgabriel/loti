@@ -4,6 +4,9 @@
   align-items: start;
   gap: 24px;
 }
+.hubbuy-balance-card.loading-hubbuy-balance {
+  background: var(--surface-muted);
+}
 .hubbuy-history { container-type: inline-size; }
 .hubbuy-history-filters { display: flex; flex-wrap: wrap; gap: 12px; }
 .hubbuy-history-filters label { display: grid; flex: 1 1 110px; gap: 6px; min-width: 0; color: var(--muted); font-size: 12px; }

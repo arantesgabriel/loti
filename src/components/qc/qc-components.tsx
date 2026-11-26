@@ -1,6 +1,7 @@
 "use client";
 
 import { LoadingState } from "@/components/ui/loading-state";
+import { LoadingStatus, PendingLabel, Skeleton } from "@/components/ui/loading";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
@@ -463,7 +464,7 @@ function QcPreviewImage({ image, userId, workspaceId, purchaseId, alt, priority 
     return () => { active = false; request.release(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [cacheKey, image.previewUrl, key, priority, scope]);
   if (!image.previewUrl || current?.failed) return <span className="qc-preview-placeholder" aria-label="Preview QC indisponível">Preview indisponível</span>;
-  if (!current?.src) return <span className="qc-preview-placeholder"><LoadingState label="Carregando miniatura…" /></span>;
+  if (!current?.src) return <Skeleton className="qc-preview-placeholder" />;
   // Authenticated, bounded private WebP; never send it through Next's optimizer.
   // eslint-disable-next-line @next/next/no-img-element
   return <img src={current.src} referrerPolicy="no-referrer" alt={alt} onError={() => onUnavailableRef.current?.()} />;
@@ -656,10 +657,10 @@ export function QcGalleryButton({ purchaseId, itemId, itemName, canManageHere = 
       {error && <p className="error" role="alert">{error}</p>}
       {!selectedImageId && !loading && !images.length && !error && <p className="muted">Nenhuma foto QC disponível para este produto.</p>}
       {selectedImage && <div className="qc-viewer-content">
-        <div className="qc-viewer-toolbar"><span aria-live="polite">Foto {currentPosition} de {totalCount}</span></div>
+        <div className="qc-viewer-toolbar"><LoadingStatus>{pageLoading ? "Carregando próxima página…" : `Foto ${currentPosition} de ${totalCount}`}</LoadingStatus></div>
         <div className="qc-viewer-main" onTouchStart={event => { touchStart.current = { x: event.touches[0]!.clientX, y: event.touches[0]!.clientY }; }} onTouchEnd={event => { const start = touchStart.current; if (!start) return; const dx = event.changedTouches[0]!.clientX - start.x, dy = event.changedTouches[0]!.clientY - start.y; touchStart.current = null; if (Math.abs(dx) > 44 && Math.abs(dy) < 90) void navigate(dx < 0 ? 1 : -1); }}>
           <Button className="qc-viewer-prev" variant="ghost" size="icon" aria-label="Foto anterior" disabled={pageLoading || currentPosition <= 1} onClick={() => void navigate(-1)}><ChevronLeft size={22}/></Button>
-          <div className="qc-viewer-photo" aria-label={`Foto QC ${currentPosition} de ${totalCount}`}>
+          <div className="qc-viewer-photo" aria-label={`Foto QC ${currentPosition} de ${totalCount}`} aria-busy={originalView.stage === "loading" || originalView.stage === "fallback-loading"}>
             {!originalReady && selectedImage.previewUrl && <QcPreviewImage image={selectedImage} userId={userId} workspaceId={data.workspaceId} purchaseId={purchaseId} alt={`Miniatura QC de ${itemName}`} priority={0} />}
             {!selectedImage.previewUrl && originalView.stage === "loading" && <LoadingState label="Carregando foto original…" />}
             {originalView.stage === "fallback-loading" && <p className="muted" role="status">Renovando backup privado…</p>}
@@ -673,10 +674,9 @@ export function QcGalleryButton({ purchaseId, itemId, itemName, canManageHere = 
           <Button className="qc-viewer-next" variant="ghost" size="icon" aria-label="Próxima foto" disabled={pageLoading || currentPosition >= totalCount} onClick={() => void navigate(1)}><ChevronRight size={22}/></Button>
         </div>
         <p className="qc-viewer-occurrence">{selectedImage.occurrence || "Ocorrência HubBuy"}</p>
-        {pageLoading && <LoadingState label="Carregando próxima página…" />}
         <div className="qc-viewer-thumbnails" aria-label="Navegação por previews">{images.map((image, index) => <QcViewerThumbnail key={image.id} image={image} selected={selectedImage.id === image.id} position={pageOffset + index + 1} userId={userId} workspaceId={data.workspaceId} purchaseId={purchaseId} onSelect={() => { if (image.id !== selectedImageId) { setReadyOriginal(""); setSelectedImageId(image.id); } }} />)}</div>
         <div className="qc-viewer-actions">
-          {canManageHere && manage && canSetCover && <Button type="button" variant="ghost" size="sm" disabled={savingCover || primaryImageId === selectedImage.id} onClick={() => void saveCover()}><Star size={16} fill={primaryImageId === selectedImage.id ? "currentColor" : "none"}/>{savingCover ? "Salvando capa…" : primaryImageId === selectedImage.id ? "Capa atual" : "Usar como capa QC"}</Button>}
+          {canManageHere && manage && canSetCover && <Button type="button" variant="ghost" size="sm" aria-busy={savingCover} disabled={savingCover || primaryImageId === selectedImage.id} onClick={() => void saveCover()}><Star size={16} fill={primaryImageId === selectedImage.id ? "currentColor" : "none"}/><PendingLabel pending={savingCover} label="Salvando capa…">{primaryImageId === selectedImage.id ? "Capa atual" : "Usar como capa QC"}</PendingLabel></Button>}
           {canManageHere && manage && <Button type="button" variant="ghost" size="sm" className="qc-viewer-delete" disabled={deleting} onClick={() => setConfirmDelete(selectedImage.id)}><Trash2 size={15}/>Excluir foto QC</Button>}
         </div>
       </div>}

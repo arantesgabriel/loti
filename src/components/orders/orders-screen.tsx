@@ -1,6 +1,7 @@
 "use client";
 
 import { LoadingState } from "@/components/ui/loading-state";
+import { OrdersListLoading } from "./logistics-loading";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, SlidersHorizontal, ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
@@ -648,7 +649,9 @@ export function OrdersScreen({
         <nav className="orders-view-tabs" aria-label="Visualizações de pedidos">
           {([["all", "Todos", ""], ["warehouse", "No armazém", "orders-desktop-view"], ["available", "Disponíveis", ""], ["awaiting", "A caminho", "orders-mobile-view"]] as const).map(([view, label, className]) => <button key={view} type="button" className={className} aria-current={filters.view === view ? "true" : undefined} onClick={() => changeView(view)}>{label}</button>)}
         </nav>
-        <span className="orders-result-count" aria-live="polite">{loading ? "" : `${rows.length} ${rows.length === 1 ? "item exibido" : "itens exibidos"}`}</span>
+        <span className="orders-result-count" role="status">{data && list.isPaused ? "Aguardando conexão…"
+          : list.isPlaceholderData || list.isRefetching ? <span className="loading-refresh">Atualizando pedidos…</span>
+          : data ? `${rows.length} ${rows.length === 1 ? "item exibido" : "itens exibidos"}` : ""}</span>
       </div>
       {hasAnyFilter && <div className="orders-list-applied"><p>{[...activeAdvancedFilters, filters.status ? `Etapa: ${stages.find(([value]) => value === filters.status)?.[1] ?? filters.status}` : "", filters.search ? `Busca: ${filters.search}` : "", filters.view === "awaiting" ? "A caminho" : filters.view === "warehouse" ? "No armazém" : filters.view === "available" ? "Disponíveis" : ""].filter(Boolean).join(" · ")}</p><Button type="button" variant="ghost" onClick={clearFilters}>Limpar filtros</Button></div>}
       {(error || listError) && <div className="orders-request-error"><p role="alert" className="form-error">{error || listError}</p><Button type="button" variant="outline" onClick={() => { setError(""); void list.refetch(); }}>Tentar carregar novamente</Button></div>}
@@ -671,9 +674,9 @@ export function OrdersScreen({
         ref={input => { if (input) input.indeterminate = rows.some(row => checkedRows[row.costItemId]) && !rows.every(row => checkedRows[row.costItemId]); }}
         disabled={locked} onChange={event => checkRows(rows, event.target.checked)} />Selecionar itens desta página</label>}
       {!bulkArrival && bulkError && <p role="status" className="orders-form-error">{bulkError}</p>}
-      <div aria-busy={loading}>
-        {loading && <LoadingState label={data ? "Atualizando pedidos…" : "Carregando pedidos…"} rows={3} />}
-        {!loading && data && !rows.length && <div className="orders-list-empty"><h2>{hasAnyFilter ? "Nenhum pedido corresponde aos filtros aplicados" : "Nenhum pedido por aqui"}</h2><p>{hasAnyFilter ? "Revise os filtros ou use Limpar filtros para ver outros pedidos." : "Os pedidos aparecem após finalizar uma compra."}</p></div>}
+      {list.isPending && <OrdersListLoading paused={list.isPaused} />}
+      <div aria-busy={list.isFetching}>
+        {!loading && !list.isError && data && !rows.length && <div className="orders-list-empty"><h2>{hasAnyFilter ? "Nenhum pedido corresponde aos filtros aplicados" : "Nenhum pedido por aqui"}</h2><p>{hasAnyFilter ? "Revise os filtros ou use Limpar filtros para ver outros pedidos." : "Os pedidos aparecem após finalizar uma compra."}</p></div>}
         {data && rows.length > 0 && <div inert={list.isPlaceholderData}><OrdersCatalog checked={new Set(Object.keys(checkedRows))} onCheck={checkRows} data={data} sort={filters.sort} direction={filters.direction} onSort={changeSort} pendingItems={pendingItems} selected={selected} disabled={locked || loading} detailItemId={panel.kind === "item-detail" ? panel.itemId : undefined} onOpenDetail={row => setPanel({ kind: "item-detail", itemId: row.costItemId })} onSelect={selectRow} onPackageAction={(row, mode) => setReservationAction({ row, mode })} /></div>}
       </div>
       {!loading && total > 0 && <footer className="orders-list-footer"><span>Mostrando {filters.page * 20 + 1}–{Math.min((filters.page + 1) * 20, total)} de {total} {total === 1 ? "item" : "itens"}</span>{totalPages > 1 && <nav aria-label="Páginas de pedidos" className="orders-list-pagination"><Button type="button" variant="ghost" aria-label="Página anterior" disabled={filters.page === 0 || busy} onClick={() => movePage(filters.page - 1)}><ChevronLeft size={16} aria-hidden="true" /></Button><span aria-current="page">{filters.page + 1} / {totalPages}</span><Button type="button" variant="ghost" aria-label="Próxima página" disabled={!data?.pagination.hasMore || busy} onClick={() => movePage(filters.page + 1)}><ChevronRight size={16} aria-hidden="true" /></Button></nav>}</footer>}

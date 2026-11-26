@@ -20,8 +20,6 @@
 .qc-transfer-progress { flex: 0 0 auto; padding: 14px 16px; border-radius: 12px; background: var(--surface-muted); }
 .qc-transfer-progress > div:first-child { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .qc-transfer-progress strong { font-weight: 600; }
-.qc-transfer-track { height: 9px; overflow: hidden; border-radius: 999px; background: var(--border); }
-.qc-transfer-track > span { display: block; height: 100%; border-radius: inherit; background: var(--success); transition: width 240ms ease-out; }
 .qc-transfer-list { flex: 1 1 150px; min-height: 90px; overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 0 5px 0 0; list-style: none; scrollbar-width: thin; }
 .qc-transfer-row { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 62px; padding: 9px 4px; border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
 .qc-transfer-row:last-child { border-bottom: 0; }
@@ -75,5 +73,4 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .qc-transfer-spinner, .qc-transfer-row.success .qc-transfer-state > svg { animation: none; }
-  .qc-transfer-track > span { transition: none; }
 }

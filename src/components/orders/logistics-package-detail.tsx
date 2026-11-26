@@ -431,7 +431,10 @@ export function LogisticsPackageDetail({
     return (
       <div className="orders-package-detail orders-package-detail--loading">
         <Link className="orders-package-detail-back" href={returnTo}>‹ Voltar aos pacotes</Link>
-        {error ? <p role="alert">{error}</p> : <LoadingState label="Carregando pacote…" rows={3} />}
+        {error ? <div>
+          <p role="alert">{error}</p>
+          <Button type="button" variant="outline" onClick={() => { setError(""); void load(); }}>Tentar novamente</Button>
+        </div> : <LoadingState label="Carregando pacote…" rows={3} />}
       </div>
     );
   }

@@ -78,6 +78,8 @@ The approved mockups were generated before the final product name was chosen and
 
 ## Execution style
 
+Use the shared loading primitives and the rules in `docs/LOADING_STATES.md` for new asynchronous UI. Preserve ready content during revalidation, use contextual feedback for writes, and report progress only from measured work.
+
 ### Commit messages
 
 Use Conventional Commit prefixes without parenthesized scopes: `feat: ...`, `fix: ...`, `refactor: ...`, `docs: ...`, etc. Write the description in English, following the project's existing style. Do not use `feat(scope): ...` or other scoped prefixes.
