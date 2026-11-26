@@ -31,9 +31,10 @@ test("desktop reallocates all space and restores focus without losing context", 
   expect((await list.boundingBox())!.width).toBeCloseTo(fullWidth, 0);
   await expect(page.getByPlaceholder("Buscar produto ou pedido")).toHaveValue("JBL");
   await page.getByRole("button", { name: "Abrir detalhe sintético" }).click();
-  await expect(page.locator(".orders-desktop-panel h2")).toHaveText("Detalhes do item");
+  await expect(page.getByRole("dialog", { name: "Detalhes do item", exact: true })).toBeVisible();
+  expect((await list.boundingBox())!.width).toBeCloseTo(fullWidth, 0);
   await page.screenshot({ path: `${evidence}/desktop-detail-1500.png` });
-  await page.getByRole("button", { name: "Fechar painel" }).click();
+  await page.getByRole("dialog", { name: "Detalhes do item", exact: true }).getByRole("button", { name: "Fechar", exact: true }).click();
   await expect(page.getByRole("button", { name: "Abrir detalhe sintético" })).toBeFocused();
 });
 

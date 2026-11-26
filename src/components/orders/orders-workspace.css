@@ -55,6 +55,20 @@
 .orders-panel-footer { flex: none; margin: 0 28px; padding: 20px 0 max(24px, env(safe-area-inset-bottom)); border-top: 1px solid var(--orders-border); }
 .orders-panel-footer > .button { width: 100%; min-height: 44px; }
 
+/* Individual orders use the same full-height Surface drawer as Favorites. */
+.orders-detail-sheet .orders-panel-content { overflow: visible; padding: 0; }
+.orders-detail-sheet .orders-panel-footer { margin: 24px 0 0; }
+.orders-detail-sheet .surface-head > div { min-width: 0; }
+.orders-detail-sheet .surface-head { padding: 20px; }
+.orders-detail-sheet .surface-head h2 { font-size: 20px; }
+.orders-detail-sheet > .surface-body { padding: 20px; }
+@media (max-width: 767px) {
+  .orders-detail-sheet .surface-head { padding: max(12px, env(safe-area-inset-top)) 16px 12px; }
+  .orders-detail-sheet .surface-head h2 { font-size: 18px; }
+  .orders-detail-sheet > .surface-body { padding: 16px; }
+  .orders-detail-sheet > .surface-footer { padding-inline: 16px; }
+}
+
 .sheet.orders-bottom-sheet { inset: auto 0 0; display: flex; flex-direction: column; width: 100%; height: auto; max-height: calc(100dvh - 24px - env(safe-area-inset-top)); border-radius: 22px 22px 0 0; transform: none; background: var(--orders-surface); padding-top: 14px; animation: orders-sheet-enter 220ms cubic-bezier(.2,.8,.2,1); }
 .sheet.orders-bottom-sheet::before { content: ""; position: absolute; inset: 11px auto auto 50%; width: 42px; height: 4px; margin-left: -21px; border-radius: 3px; background: var(--orders-border); }
 .sheet.orders-bottom-sheet[data-state="closed"] { animation: orders-sheet-exit 160ms ease-out; }

@@ -109,9 +109,9 @@ test("personal warehouse arrival, explicit package assembly, and manual freight 
   await arrival.getByLabel("Conta HubBuy").selectOption(accountId);
   await arrival.getByLabel("Observação (opcional)").fill("Chegada pessoal conferida para montagem.");
   await arrival.getByRole("button", { name: "Confirmar chegada", exact: true }).click();
+  await page.getByRole("dialog", { name: "Detalhe do pedido", exact: true }).getByRole("button", { name: "Fechar", exact: true }).click();
   await expect(page.getByRole("button", { name: `Adicionar ${itemName} à seleção`, exact: true })).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: `Adicionar ${itemName} à seleção`, exact: true }).click();
-  await page.getByRole("button", { name: "Fechar painel", exact: true }).click();
   await page.locator(".orders-workspace-toolbar").getByRole("button", { name: "Preparar pacote", exact: true }).click();
   const panel = page.locator(".orders-desktop-panel");
   await expect(panel.getByRole("heading", { name: "Preparar pacote", exact: true })).toBeVisible();

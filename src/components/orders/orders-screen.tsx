@@ -19,7 +19,7 @@ import "./orders-preparation.css";
 import type { warehouseServices } from "@/lib/domain/warehouse-services";
 import "./orders.css";
 import { OrdersFeedback, OrdersWorkspace, useOrdersCompact, type OrdersPanel, type OrdersPanelState } from "./orders-workspace";
-import { OrderDetailPanel } from "./order-detail-panel";
+import { OrderDetailPanel, OrderDetailSkeleton } from "./order-detail-panel";
 import { OrdersQcImport } from "./orders-qc-import";
 import { OrdersCatalog } from "./orders-catalog";
 import { OrdersReservationActions } from "./orders-reservation-actions";
@@ -66,6 +66,7 @@ export function OrdersScreen({
   const [packageName, setPackageName] = useState("");
   const [reason, setReason] = useState("");
   const busyRef = useRef(false);
+  const arrivalSubmitRef = useRef(false);
   const checkingRef = useRef(false);
   const attempt = useRef<{ idempotencyKey: string; command: Record<string, unknown> } | null>(null);
   const [uncertain, setUncertain] = useState(false);
@@ -569,8 +570,8 @@ export function OrdersScreen({
     state: panel,
     title: "Detalhe do pedido",
     description: "",
-    footer: detailRow && detailRow.availableUnits.length > 0 && !detail.isPending && !detail.isError ? <Button type="button" disabled={locked || pendingItems.has(detailRow.costItemId) || !detailRow.availableUnits.length} onClick={() => { if (!selected[detailRow.costItemId]?.quantity) selectRow(detailRow, 1); void prepareSelection(); }}>Adicionar ao pacote</Button> : undefined,
-    children: detail.isPending ? <LoadingState label="Atualizando item…" rows={2} /> : detail.isError ? <OrdersFeedback title="Não foi possível atualizar o item" error><Button type="button" onClick={() => void detail.refetch()}>Tentar novamente</Button></OrdersFeedback> : detailRow && detail.data ? <>{(fromPreparation || selectedUnitCount > 0) && <Button type="button" variant="ghost" className="orders-detail-back" onClick={() => { setReserve(false); setPanel({ kind: "prepare" }); }}>{fromPreparation ? "Voltar à preparação" : "Ver seleção"} · {selectedUnitCount}</Button>}<OrderDetailPanel key={detailRow.costItemId} row={detailRow} pendingArrival={pendingItems.get(detailRow.costItemId)?.expectedRevision === detailRow.revision ? pendingItems.get(detailRow.costItemId)?.quantity : undefined} data={detail.data} members={workspace.members} quantity={selected[detailRow.costItemId]?.quantity ?? 0} disabled={locked || pendingItems.has(detailRow.costItemId)} returnTo={filtersUrl(filters)} onSelect={selectRow} onChanged={replacement => { if (replacement) { const next = { ...selectedRef.current }; delete next[replacement.previousId]; replaceSelection(next); setPanel({ kind: "item-detail", itemId: replacement.nextId }); } invalidateOrders(); }} onReceive={openArrival} /></> : <OrdersFeedback title="Item não encontrado nesta listagem">O item pode ter mudado ou estar fora dos filtros/página atuais. Feche o detalhe e revise a lista.</OrdersFeedback>,
+
+    children: detail.isPending ? <OrderDetailSkeleton /> : detail.isError && !detail.data ? <OrdersFeedback title="Não foi possível atualizar o item" error><Button type="button" onClick={() => void detail.refetch()}>Tentar novamente</Button></OrdersFeedback> : detailRow && detail.data ? <>{detail.isError && <p role="alert">Não foi possível atualizar o item. Os últimos dados disponíveis continuam visíveis. <Button type="button" variant="ghost" onClick={() => void detail.refetch()}>Tentar novamente</Button></p>}{(fromPreparation || selectedUnitCount > 0) && <Button type="button" variant="ghost" className="orders-detail-back" onClick={() => { setReserve(false); setPanel({ kind: "prepare" }); }}>{fromPreparation ? "Voltar à preparação" : "Ver seleção"} · {selectedUnitCount}</Button>}<OrderDetailPanel key={detailRow.costItemId} row={detailRow} pendingArrival={pendingItems.get(detailRow.costItemId)?.expectedRevision === detailRow.revision ? pendingItems.get(detailRow.costItemId)?.quantity : undefined} data={detail.data} members={workspace.members} quantity={selected[detailRow.costItemId]?.quantity ?? 0} disabled={locked || pendingItems.has(detailRow.costItemId)} returnTo={filtersUrl(filters)} onAddToPackage={() => { if (!selected[detailRow.costItemId]?.quantity) selectRow(detailRow, 1); void prepareSelection(); }} onSelect={selectRow} onChanged={replacement => { if (replacement) { const next = { ...selectedRef.current }; delete next[replacement.previousId]; replaceSelection(next); setPanel({ kind: "item-detail", itemId: replacement.nextId }); } invalidateOrders(); }} onReceive={openArrival} /></> : <OrdersFeedback title="Item não encontrado nesta listagem">O item pode ter mudado ou estar fora dos filtros/página atuais. Feche o detalhe e revise a lista.</OrdersFeedback>,
   } : undefined;
 
   const reviewForm = <form className="orders-form orders-review-form" onSubmit={confirmAssembly}>
@@ -749,8 +750,10 @@ export function OrdersScreen({
         {receive && (
             <form
               className="orders-form orders-arrival-form"
+              aria-busy={arrivalMutation.isPending || busy}
               onSubmit={(event) => {
                 event.preventDefault();
+                if (arrivalSubmitRef.current || busyRef.current || arrivalMutation.isPending) return;
                 const form = new FormData(event.currentTarget);
                 const count = Number(form.get("quantity"));
                 if (correctArrival && count < minimum) {
@@ -763,8 +766,10 @@ export function OrdersScreen({
                     idempotencyKey: crypto.randomUUID(),
                     arrivals: [{ costItemId: receive.costItemId, expectedRevision: receive.revision, accountId: String(form.get("account")), quantity: count, description: String(form.get("reason")) }],
                   };
+                  arrivalSubmitRef.current = true;
                   void registerArrivals(request, () => { setArrivalRetry(null); setReceive(null); }, receiveServerError,
-                    rows => { const current = rows.find(row => row.costItemId === receive.costItemId); if (current) setReceive(current); });
+                    rows => { const current = rows.find(row => row.costItemId === receive.costItemId); if (current) setReceive(current); })
+                    .finally(() => { arrivalSubmitRef.current = false; });
                   return;
                 }
                 void submit({

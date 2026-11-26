@@ -3,7 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Surface } from "@/components/ui/surface";
+import { Surface, SurfaceFooter } from "@/components/ui/surface";
 import "./orders-workspace.css";
 
 export type OrdersPanelState =
@@ -54,6 +54,7 @@ export function OrdersWorkspace({
   const [exitingPanel, setExitingPanel] = useState(panel);
   if (panel && panel !== exitingPanel) setExitingPanel(panel);
   const presentedPanel = panel ?? exitingPanel;
+  const itemDetail = presentedPanel?.state.kind === "item-detail";
   const wasOpen = useRef(false);
   const previousPanelKey = useRef("");
   const panelKey = panel ? panel.state.kind === "item-detail" ? `item:${panel.state.itemId}` : panel.state.kind : "";
@@ -65,7 +66,7 @@ export function OrdersWorkspace({
     previousPanelKey.current = panelKey;
   }, [panel, compact, panelKey]);
   return (
-    <section className="orders-foundation orders-workspace" aria-labelledby={titleId} data-panel={panel?.state.kind ?? "closed"}>
+    <section className="orders-foundation orders-workspace" aria-labelledby={titleId} data-panel={panel?.state.kind === "prepare" ? "prepare" : "closed"}>
       <div className="orders-workspace-main">
         <header className="orders-workspace-heading">
           <div><h1 id={titleId}>Pedidos</h1><p>{description}</p></div>
@@ -76,8 +77,14 @@ export function OrdersWorkspace({
         <div className="orders-workspace-content">{children}</div>
         {footer && <footer className="orders-workspace-footer">{footer}</footer>}
       </div>
-      {panel && !compact && <DesktopPanel panel={panel} onClose={onPanelClose} />}
-      {compact && (
+      {panel && panel.state.kind === "prepare" && !compact && <DesktopPanel panel={panel} onClose={onPanelClose} />}
+      {itemDetail && (
+        <Surface sheet fixedFooter className="orders-foundation orders-detail-sheet" open={panel?.state.kind === "item-detail"} onOpenChange={open => { if (!open) onPanelClose?.(); }} title={presentedPanel.title} subtitle={presentedPanel.subtitle} headingIcon={presentedPanel.headingIcon} description={presentedPanel.description} returnFocusTo={returnFocus}>
+          <div className="orders-panel-content">{presentedPanel.children}</div>
+          {presentedPanel.footer && <SurfaceFooter>{presentedPanel.footer}</SurfaceFooter>}
+        </Surface>
+      )}
+      {compact && !itemDetail && (
         <OrdersBottomSheet className="orders-workspace-sheet" open={!!panel} onOpenChange={open => { if (!open) onPanelClose?.(); }} title={presentedPanel?.title ?? "Pedidos"} subtitle={presentedPanel?.subtitle} headingIcon={presentedPanel?.headingIcon} description={presentedPanel?.description} returnFocusTo={returnFocus}>
           <div className="orders-panel-content">{presentedPanel?.children}</div>
           {presentedPanel?.footer && <footer className="orders-panel-footer">{presentedPanel.footer}</footer>}

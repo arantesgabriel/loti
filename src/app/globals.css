@@ -529,6 +529,29 @@ p {
     padding: 24px;
 }
 
+/* Opt-in detail layout; existing forms and confirmations retain their sizing. */
+.sheet.surface-fixed-layout {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    overflow: hidden;
+}
+.surface-fixed-layout > .surface-head { flex: 0 0 auto; }
+.surface-fixed-layout > .surface-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+.surface-fixed-layout > .surface-footer {
+    flex: 0 0 auto;
+    padding: 12px 20px max(12px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+}
+.surface-fixed-layout > .surface-footer:empty,
+.surface-fixed-layout > .surface-footer:has(> :empty) { display: none; }
+
 form {
     display: grid;
     gap: 18px;

@@ -213,3 +213,15 @@ The earlier three-destination rule describes the original MVP; later approved ex
 ## Mobile surfaces
 
 On mobile, creation/editing forms and long financial or item details use a contextual surface that fills the dynamic viewport. Keep a compact header, one scrollable content area, safe-area spacing and reachable actions; long forms may keep their action row sticky inside that scroll area. Brief confirmations remain compact dialogs. Desktop keeps the existing centered-dialog and side-sheet sizing. Preserve Escape, focus containment and return focus, while keeping the floating navigation island outside modal interaction.
+
+## Order detail drawer — 26 November 2026
+
+Individual order details reuse the Favorites side-sheet motion and the accessible `Surface` primitive. Opt into `fixedFooter` for a full-height flex layout: the header and footer remain outside the single scrollable `.surface-body`. `SurfaceFooter` presents actions in that footer through a portal while keeping their React controller, providers and mutation state intact. Nested surfaces have their own outlet. Existing surfaces do not opt in automatically.
+
+Keep this reading order: compact category/name/optional variant/status identity; quantities and logistics; costs; order relationships; QC gallery. Quantities use one two-column surface, preserving unknown receipt versus confirmed zero. Cancelled units and linked packages remain visible. Show the warehouse subtotal and its product/China freight/payment-fee composition together, retaining partial and payment-confirmation states. Use existing participant avatars and place the origin consultation beside participant/account metadata.
+
+Primary actions live only in the footer: permitted item editing and contextual arrival/package preparation. Correction and refund actions remain directly available beside the metadata, with their existing protections and confirmations. Remove the three basic-information accordions. Read-only package-item details retain their read-only behavior.
+
+Use existing theme tokens, a 500 px maximum drawer width, 20 px desktop and 16 px mobile content padding, a two-column quantity grid and safe-area footer spacing. QC remains gallery-only: compact empty state, square previews, a bounded optional preview count and a `+N` gallery entry. Do not add operational photos to identity/cost cards. Reuse the existing viewer, loading, download and error handling.
+
+Validation and reproducible local fixture setup: [order drawer QA](testing/ORDER_DETAIL_DRAWER.md).
