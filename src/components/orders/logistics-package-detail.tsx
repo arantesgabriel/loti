@@ -352,6 +352,14 @@ export function LogisticsPackageDetail({
     setAction(null);
     setError("");
     await load();
+    if (action === "close_content" && !actionsOpen) {
+      requestAnimationFrame(() => {
+        const next = document.querySelector<HTMLElement>("#settlement-review:not(:disabled), #freight-record:not(:disabled)")
+          ?? document.getElementById(freightPaid ? "acerto-frete" : "pagamento-hubbuy")
+          ?? document.getElementById("orders-package-content-title");
+        next?.focus();
+      });
+    }
   }
 
   async function submitLogisticsStage(form: FormData) {
@@ -531,7 +539,7 @@ export function LogisticsPackageDetail({
     : recordChargeAvailable && freightPaid && !data.usesFreightFunding
       ? "correct_freight"
       : null;
-  const freightActionLabel = freightAction === "correct_freight" ? "Corrigir frete" : "Informar frete";
+  const freightActionLabel = freightAction === "correct_freight" ? "Corrigir orçamento do frete" : "Informar orçamento do frete";
   const canCloseFinancial = contentClosed && freightPaid && customsResolved;
   const canDispatch = pkg.reviewState === "confirmed" && contentClosed && freightPaid && data.inPackage;
   const mobileCostParts = [
@@ -591,14 +599,6 @@ export function LogisticsPackageDetail({
             {contentClosed ? "conteúdo fechado" : "conteúdo em montagem"}
           </p>
         </div>
-        {recordFreightAvailable && (
-          <Button
-            className="orders-package-header-action"
-            onClick={() => setAction("record_freight")}
-          >
-            Informar frete
-          </Button>
-        )}
         {freightAction && <Button
           type="button"
           variant="outline"
@@ -731,10 +731,11 @@ export function LogisticsPackageDetail({
           </p>
           {recordFreightAvailable && (
             <Button
+              variant="outline"
               className="orders-package-summary-cta"
               onClick={() => setAction("record_freight")}
             >
-              Informar frete
+              Informar orçamento do frete
             </Button>
           )}
         </aside>
@@ -775,7 +776,7 @@ export function LogisticsPackageDetail({
           <section className="orders-package-step-card" aria-labelledby="orders-package-content-title">
             <div className="orders-package-step-header">
               <span className="orders-package-step-number" aria-hidden="true">2</span>
-              <h2 id="orders-package-content-title">Conteúdo</h2>
+              <h2 id="orders-package-content-title" tabIndex={-1}>Conteúdo</h2>
               <span className={"orders-package-step-status " + (contentClosed ? "is-closed" : "is-preparing")}>
                 {contentClosed ? "Fechado" : "Em montagem"}
               </span>
@@ -787,6 +788,9 @@ export function LogisticsPackageDetail({
                 </span>
                 <span className="orders-package-step-summary-mobile">{mobileContentSummary}</span>
               </p>
+              {editable && mounting && data.reservations.length > 0 && (
+                <Button id="package-close-content" size="sm" variant={freightPaid ? "default" : "outline"} onClick={() => setAction("close_content")}>Fechar conteúdo</Button>
+              )}
               {packageItems.length > 0 && (
                 <details className="orders-package-content-list">
                   <summary>Ver produtos do pacote ({packageItems.length})</summary>
@@ -940,13 +944,13 @@ export function LogisticsPackageDetail({
                 {pkg.weightGrams && <p className="muted">Peso: {pkg.weightGrams} g</p>}
               </div>
               <div className="orders-context-actions">
-                {recordChargeAvailable && !freightPaid && (
+                {recordFreightAvailable && (
                   <>
-                    <Button variant="outline" onClick={() => setAction("record_freight")}>Informar frete</Button>
+                    <Button variant="outline" onClick={() => setAction("record_freight")}>Informar orçamento do frete</Button>
                     <Button variant="outline" onClick={() => setAction("freight")}>Confirmar frete pago</Button>
                   </>
                 )}
-                {recordChargeAvailable && freightPaid && (
+                {freightAction === "correct_freight" && (
                   <Button variant="outline" onClick={() => setAction("correct_freight")}>Corrigir frete</Button>
                 )}
               </div>
@@ -1003,7 +1007,7 @@ export function LogisticsPackageDetail({
             <div className="orders-context-actions">
               {editable && mounting && (
                 <>
-                  <Button disabled={!data.reservations.length} onClick={() => setAction("close_content")}>Fechar conteúdo</Button>
+                  <Button disabled={!data.reservations.length} onClick={() => { setActionsOpen(false); setAction("close_content"); }}>Fechar conteúdo</Button>
                   <Button
                     variant="outline"
                     disabled={!data.reservations.length}

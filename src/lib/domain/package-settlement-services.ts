@@ -14,13 +14,21 @@ import { financialCommandBase, financialConflict, financialHash, freightContent,
 import { netFreightSources } from "./freight-refunds";
 import {projectSettlementExcesses} from "./settlement-excess-projection";
 
-const policySchema = z.discriminatedUnion("mode", [z.object({ mode: z.literal("direct") }).strict(), z.object({ mode: z.literal("centralized"), centralizerId: z.string().min(1), confirmedCompensation: z.literal(true) }).strict()]);
+const policySchema = z.discriminatedUnion("mode", [z.object({ mode: z.literal("direct") }).strict(), z.object({ mode: z.literal("centralized"), centralizerId: z.string().min(1), confirmedCompensation: z.boolean().default(false) }).strict()]);
 const pairSchema = z.object({ fromCnyMinor: freightMinor.min(1), toBrlCents: freightMinor.min(1), date: z.iso.datetime({ offset: true }), reason: z.string().trim().min(3).max(1000), topupId: z.string().min(1).nullable() }).strict();
 const issueSchema = z.object({ ...financialCommandBase, expectedSettlementSequence: z.number().int().nonnegative(), contentHash: z.string().length(64), policy: policySchema, pair: pairSchema.nullable(), confirmedRevisionWithReceipts: z.boolean() }).strict();
 const receiptSchema = z.object({ ...financialCommandBase, versionId: z.string().min(1), debtorId: z.string().min(1), creditorId: z.string().min(1), amountBrlCents: freightMinor.min(1), allocations: z.array(z.object({ claimId: z.string().min(1), amountBrlCents: freightMinor.min(1) }).strict()).max(1000), confirmedExcess: z.boolean(), returnsReceiptId: z.string().min(1).nullable(), externalReference: z.string().trim().min(1).max(200).nullable() }).strict();
 const reversalSchema = z.object({ ...financialCommandBase, receiptId: z.string().min(1), confirmedRegistrationError: z.literal(true) }).strict();
 export type SettlementIssueCommand = z.infer<typeof issueSchema>;
 export type SettlementReceiptCommand = z.infer<typeof receiptSchema>;
+type CapturedPerson = {
+  personId: string;
+  equivalentMicrounits: number;
+  obligationNativeMinor: number;
+  ownFundingNativeMinor: number;
+  feeDueBrlCents: number;
+  feeFundedBrlCents: number;
+};
 type Claim = { debtorId: string; creditorId: string; currency: "CNY" | "BRL"; amountMinor: number; component: "principal" | "fee" | "net" | "correction"; lineage: string[] };
 
 async function readSettlementRows(db: Pick<AppDatabase, "select">, packageId: string) {
@@ -47,7 +55,8 @@ export function packageSettlementServices(db: AppDatabase, actorId: string, work
       const reversedPayment = !context.payment && context.head && latest ? await tx.select().from(f.freightPayments).where(eq(f.freightPayments.id, latest.paymentId)).get() : undefined;
       const payment = context.payment ?? reversedPayment;
       if (!payment || context.payment && !context.pkg.freightPaidAt) throw financialConflict("Confirme o pagamento do frete antes do acerto.", "SETTLEMENT_PAYMENT_PENDING");
-      if (rows.activeReceipts.length && !command.confirmedRevisionWithReceipts) throw new DomainError("Confira a compensação dos pagamentos já registrados antes de revisar.", 400);
+      if (!previewOnly && command.policy.mode === "centralized" && !command.policy.confirmedCompensation) throw new DomainError("Confirme a compensação apresentada na prévia.", 400);
+      if (!previewOnly && rows.activeReceipts.length && !command.confirmedRevisionWithReceipts) throw new DomainError("Confira a compensação dos pagamentos já registrados antes de revisar.", 400);
       if (rows.activeReceipts.length && payment.nativeCurrency === "CNY" && !command.pair) throw financialConflict("Mantenha ou confirme uma referência de conversão para preservar os pagamentos BRL.");
       if (command.pair?.topupId) {
         const topup = await tx.select().from(t.hubbuyTopups).where(and(eq(t.hubbuyTopups.id, command.pair.topupId), eq(t.hubbuyTopups.accountId, context.pkg.accountId!))).get();
@@ -130,9 +139,13 @@ export function packageSettlementServices(db: AppDatabase, actorId: string, work
       if (command.debtorId === command.creditorId) throw new DomainError("Pagador e recebedor devem ser diferentes.", 400);
       if (new Set(command.allocations.map(row => row.claimId)).size !== command.allocations.length) throw new DomainError("Não repita uma obrigação na baixa.", 400);
       let allocated = 0;
+      const balances: {claimId: string; before: number; after: number}[] = [];
       for (const selected of command.allocations) {
         const claim = rows.claims.find(row => row.id === selected.claimId && row.versionId === latest.id);
-        if (!claim || claim.currency !== "BRL" || claim.debtorId !== command.debtorId || claim.creditorId !== command.creditorId || selected.amountBrlCents > outstanding(claim, rows)) throw financialConflict("A baixa supera o aberto ou pertence a outro par/versão.", "SETTLEMENT_CAPACITY_EXCEEDED");
+        if (!claim || claim.currency !== "BRL" || claim.debtorId !== command.debtorId || claim.creditorId !== command.creditorId) throw financialConflict("A baixa supera o aberto ou pertence a outro par/versão.", "SETTLEMENT_CAPACITY_EXCEEDED");
+        const before = outstanding(claim, rows);
+        if (selected.amountBrlCents > before) throw financialConflict("A baixa supera o valor em aberto.", "SETTLEMENT_CAPACITY_EXCEEDED");
+        balances.push({claimId: claim.id, before, after: before - selected.amountBrlCents});
         allocated += selected.amountBrlCents;
       }
       const excess = command.amountBrlCents - allocated;
@@ -150,7 +163,7 @@ export function packageSettlementServices(db: AppDatabase, actorId: string, work
         if (command.allocations.length) await tx.insert(f.settlementReceiptAllocations).values(command.allocations.map(row => ({ id: randomUUID(), receiptId, claimId: row.claimId, amountBrlCents: row.amountBrlCents })));
         await tx.update(s.logisticsPackages).set({ revision: context.pkg.revision + 1 }).where(eq(s.logisticsPackages.id, packageId));
       }
-      return { receiptId: previewOnly ? null : receiptId, amountBrlCents: command.amountBrlCents, allocatedBrlCents: allocated, excessBrlCents: command.returnsReceiptId ? 0 : excess };
+      return { receiptId: previewOnly ? null : receiptId, amountBrlCents: command.amountBrlCents, allocatedBrlCents: allocated, balances, excessBrlCents: command.returnsReceiptId ? 0 : excess };
     });
   }
   async function reverseReceipt(packageId: string, input: unknown, previewOnly = false) {
@@ -169,12 +182,25 @@ export function packageSettlementServices(db: AppDatabase, actorId: string, work
   async function get(packageId: string) {
     return db.transaction(async tx => {
       const context = await freightContext(tx, actorId, packageId, workspaceId, true), content = await freightContent(tx, packageId,true), rows = await readSettlementRows(tx, packageId);
-      const latest = rows.versions[0], snapshot = latest ? JSON.parse(latest.snapshotJson) as { paymentId: string | null; receiptIds: string[];refundIds:string[] } : null;
+      const latest = rows.versions[0], snapshot = latest ? JSON.parse(latest.snapshotJson) as { paymentId: string | null; receiptIds: string[];refundIds:string[]; people?: CapturedPerson[]; principalPositions?: Parameters<typeof convertSettlementPositions>[0] } : null;
       const refundIds=context.payment?(await netFreightSources(tx,context.payment.id)).active.map(row=>row.id).sort():[];
       const needsReview = !!latest && (!context.pkg.contentClosedAt || latest.contentHash !== content.hash || snapshot?.paymentId !== (context.payment?.id ?? null) || snapshot.receiptIds.some(id => rows.reversals.some(row => row.receiptId === id))) || !!snapshot && financialHash(refundIds)!==financialHash(snapshot.refundIds??[]);
       const operationIds=[...rows.versions.map(row=>row.operationId),...rows.receipts.map(row=>row.operationId),...rows.reversals.map(row=>row.operationId)];
       const operations = operationIds.length?await tx.select().from(s.financialOperations).where(inArray(s.financialOperations.id,operationIds)):[];
-      return { ...rows, excesses:projectSettlementExcesses(rows,needsReview),latest: latest ?? null, needsReview, claims: rows.claims.map(row => ({ ...row, outstandingMinor: outstanding(row, rows), current: row.versionId === latest?.id })), operations: operations.filter(operation => rows.versions.some(row => row.operationId === operation.id) || rows.receipts.some(row => row.operationId === operation.id) || rows.reversals.some(row => row.operationId === operation.id)) };
+      const positions = snapshot?.principalPositions ?? [];
+      const converted = latest?.fromCnyMinor && latest.toBrlCents
+        ? convertSettlementPositions(positions, {fromCnyMinor:latest.fromCnyMinor,toBrlCents:latest.toBrlCents})
+        : positions;
+      const calculation = (snapshot?.people ?? []).map(row => ({
+        ...row,
+        principalMinor: converted.find(position => position.personId === row.personId)?.amountMinor,
+        netFeeBrlCents: row.feeDueBrlCents - row.feeFundedBrlCents,
+      }));
+      return { ...rows, calculation, priorReceiptIds: snapshot?.receiptIds ?? [], excesses:projectSettlementExcesses(rows,needsReview),latest: latest ?? null, needsReview, claims: rows.claims.map(row => ({ ...row, outstandingMinor: outstanding(row, rows),
+        receipts: rows.allocations.filter(allocation => allocation.claimId === row.id).flatMap(allocation => {
+          const receipt = rows.receipts.find(item => item.id === allocation.receiptId);
+          return receipt ? [{...receipt, appliedBrlCents: allocation.amountBrlCents, reversed: rows.reversals.some(item => item.receiptId === receipt.id)}] : [];
+        }), current: row.versionId === latest?.id })), operations: operations.filter(operation => rows.versions.some(row => row.operationId === operation.id) || rows.receipts.some(row => row.operationId === operation.id) || rows.reversals.some(row => row.operationId === operation.id)) };
     });
   }
   return { get, preview: (packageId: string, input: unknown) => issue(packageId, input, true), confirm: issue, previewReceipt: (packageId: string, input: unknown) => receipt(packageId, input, true), recordReceipt: receipt, previewReceiptReversal: (packageId: string, input: unknown) => reverseReceipt(packageId, input, true), reverseReceipt };

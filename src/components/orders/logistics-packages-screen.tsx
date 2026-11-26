@@ -206,6 +206,8 @@ export function LogisticsPackagesScreen({ initialQuery }: { initialQuery: Packag
               : row.productCount ? `${row.unitCount} unidades · ${row.productCount} ${row.productCount === 1 ? "produto" : "produtos"}` : `${row.unitCount} unidades`;
             const amountVisible = row.costSummary.knownCents > 0 && row.costSummary.state !== "closed";
             const mainCost = amountVisible ? formatMoney(row.costSummary.knownCents) : costTitle(row);
+            const nextAction = row.pendingActions[0];
+            const actionAnchor = nextAction?.href.split("#")[1];
             const actionsTitle = row.pendingActions.map(action => action.label).join(" · ");
             return (
               <article className="orders-package-card" key={row.pkg.id} data-has-pending={row.pendingActions.length > 0}>
@@ -223,7 +225,7 @@ export function LogisticsPackagesScreen({ initialQuery }: { initialQuery: Packag
                 <div className={`orders-package-finance ${row.costSummary.state}`} title={actionsTitle || undefined}>
                   <strong>{mainCost}</strong>
                   <p>{row.costSummary.description}</p>
-                  {row.pendingActions.length > 0 && <span className="sr-only">Ações pendentes: {actionsTitle}</span>}
+                  {nextAction && <p className="orders-package-review">{actionAnchor ? <Link href={`${detailHref}#${actionAnchor}`}>{nextAction.label}</Link> : nextAction.label}</p>}
                 </div>
                 <div className="orders-package-open">
                   <Button variant="outline" asChild><Link href={detailHref} aria-label={`Abrir pacote ${row.pkg.name}`}><span>Abrir</span><ChevronRight size={15} aria-hidden="true" /></Link></Button>

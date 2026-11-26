@@ -2,6 +2,7 @@
 
 import { LoadingState } from "@/components/ui/loading-state";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Archive, ArrowDown, ArrowUp, ChevronDown, ChevronRight, Coins, Info, Plus, Search, Trash2 } from "lucide-react";
@@ -27,13 +28,13 @@ type Statement = Awaited<ReturnType<ReturnType<typeof hubbuyBalanceServices>["re
 const localDateTime = () => { const date = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000); return date.toISOString().slice(0, 16); };
 const formatBrlCents = formatBrlMinor;
 
-export function HubBuyAccountsPanel({ workspaceId, actorId, members, initialAccounts, personal = false }: { workspaceId: string; actorId: string; members: { id: string; name: string }[]; initialAccounts: Account[]; personal?: boolean }) {
+export function HubBuyAccountsPanel({ workspaceId, actorId, members, initialAccounts, initialAccountId, returnPackageId, personal = false }: { workspaceId: string; actorId: string; members: { id: string; name: string }[]; initialAccounts: Account[]; initialAccountId?: string; returnPackageId?: string; personal?: boolean }) {
   const { registerWorkspaceDraft } = useWorkspace();
   const [adjustmentDraft, setAdjustmentDraft] = useState<{ accountId: string; reversal?: { id: string; reason: string | null } } | null>(null);
   const [topupAccountId,setTopupAccountId]=useState<string|null>(null);
   const [statementDetail, setStatementDetail] = useState<Statement["entries"][number] | null>(null);
   const [accounts, setAccounts] = useState<Account[]>(initialAccounts);
-  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(initialAccounts[0]?.id ?? null);
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(initialAccounts.find(account=>account.id===initialAccountId)?.id ?? initialAccounts[0]?.id ?? null);
   const [query, setQuery] = useState("");
   const [balanceErrors, setBalanceErrors] = useState<Record<string, string | null>>({});
   const [statementErrors, setStatementErrors] = useState<Record<string, string | null>>({});
@@ -307,7 +308,6 @@ export function HubBuyAccountsPanel({ workspaceId, actorId, members, initialAcco
                 action();
               }}>
                 {adjustmentAllowed && <DropdownMenu.Item onSelect={() => { menuAction.current = () => setAdjustmentDraft({ accountId: account.id }); }}><Plus size={16} aria-hidden="true"/>Registrar crédito/ajuste</DropdownMenu.Item>}
-                {adjustmentAllowed && <DropdownMenu.Item onSelect={()=>{menuAction.current=()=>setTopupAccountId(account.id);}}><Plus size={16} aria-hidden="true"/>Registrar recarga</DropdownMenu.Item>}
                 {account.status === "reconciling" && <>
                   {account.canActivateWithZero && <DropdownMenu.Item onSelect={() => { menuAction.current = () => { setZeroConfirmed(false); setZeroActivation(account); }; }}>Ativar com saldo zero</DropdownMenu.Item>}
                   <DropdownMenu.Item onSelect={() => { menuAction.current = () => { setReconcilingId(account.id); setReconciliationModes(current => ({ ...current, [account.id]: run?.mode ?? "remainder" })); }; }}>Conciliar saldo que já existia</DropdownMenu.Item>
@@ -325,7 +325,8 @@ export function HubBuyAccountsPanel({ workspaceId, actorId, members, initialAcco
               <span className="hubbuy-balance-symbol" aria-hidden="true"><Coins size={32} strokeWidth={1.5}/></span>
             </div>
             <HubBuyIndividualRights key={account.id} traceability={balance?.traceability} members={members} loading={!!balanceLoading[account.id]} failed={!!balanceErrors[account.id]} reconciled={!!balance?.reconciled && account.status !== "reconciling"}/>
-            <TopupHistory key={`topups:${account.id}`} account={balance?.account??account} onRefresh={async()=>{await loadBalance(account.id);await loadStatement(account.id);await refreshAccounts();}}/>
+            {returnPackageId && <Link href={`/packages/detail/${encodeURIComponent(returnPackageId)}#pagamento-hubbuy`}>Voltar ao pagamento do pacote</Link>}
+            <TopupHistory key={`topups:${account.id}`} account={balance?.account??account} onRecord={adjustmentAllowed ? () => setTopupAccountId(account.id) : undefined} onRefresh={async()=>{await loadBalance(account.id);await loadStatement(account.id);await refreshAccounts();}}/>
             {balanceErrors[account.id] && <div className="hubbuy-load-error" role="alert"><p>{balanceErrors[account.id]}</p><Button size="sm" variant="outline" disabled={balanceLoading[account.id]} onClick={() => void loadBalance(account.id)}>Tentar novamente</Button></div>}
             {!account.canDelete && account.deletionBlockReason && <div className="hubbuy-account-notice"><Info size={19} aria-hidden="true"/><p>{account.deletionBlockReason}</p></div>}
             {account.status === "reconciling" && reconcilingId === account.id && <div className="cost-account-reconcile">
