@@ -18,45 +18,38 @@ test("mobile island, responsive layouts, category markers and keyboard dialogs",
   for (const width of [320, 390, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: width < 768 ? 844 : 900 });
     await page.goto("/favorites");
-    for (const view of ["Cards", "Lista"]) {
-      await page.getByRole("button", { name: view, exact: true }).click();
-      await expect(page.getByTestId("favorites-content")).toHaveClass(view === "Cards" ? /cards/ : /list/);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      const favoritesBrowser = page.locator(".favorites-browser");
-      const hasHorizontalOverflow = await favoritesBrowser.evaluate(element => element.scrollWidth > element.clientWidth + 2);
-      await expect(favoritesBrowser).toHaveCSS("scrollbar-width", "none");
-      if (hasHorizontalOverflow) {
-        await expect(favoritesBrowser).toHaveClass(/has-fade-right/);
-        await expect(favoritesBrowser).not.toHaveClass(/has-fade-left/);
-        await favoritesBrowser.evaluate(element => { element.scrollLeft = element.scrollWidth; });
-        await expect(favoritesBrowser).toHaveClass(/has-fade-left/);
-        await expect(favoritesBrowser).not.toHaveClass(/has-fade-right/);
-        await favoritesBrowser.evaluate(element => { element.scrollLeft = 0; });
-        await expect(favoritesBrowser).toHaveClass(/has-fade-right/);
-        await expect(favoritesBrowser).not.toHaveClass(/has-fade-left/);
-      }
-      for (const row of await page.getByTestId("favorite").all()) {
-        await expect(row.locator("img")).toHaveCount(0);
-        const marker = row.locator(".category-marker");
-        await expect(marker).toHaveAttribute("aria-hidden", "true");
-        const box = await marker.boundingBox();
-        const markerSize = view === "Cards" ? (width < 768 ? 28 : 36) : width < 768 ? 26 : 30;
-        expect(box!.width).toBe(markerSize);
-        expect(box!.height).toBe(markerSize);
-        expect((await row.locator(".favorite-title").boundingBox())!.width).toBeGreaterThan(box!.width);
-        await expect(row.locator(".favorite-card-heading")).toHaveCount(1);
-        const editActions = await row.locator(".favorite-edit-action").count();
-        await expect(row.locator(".favorite-actions>.button")).toHaveCount(2 + editActions);
-      }
-      if (width === 390 || width === 1440) {
-        await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 6000 });
-        await page.screenshot({ path: `artifacts/qa/favorites-${view === "Cards" ? "cards" : "list"}-${width === 390 ? "mobile" : "desktop"}.png`, fullPage: true });
-      }
+    const favoritesContent = page.getByTestId("favorites-content").filter({ visible: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const favoritesBrowser = page.getByRole("group", { name: "Filtrar favoritos por pessoa" });
+    const hasHorizontalOverflow = await favoritesBrowser.evaluate(element => element.scrollWidth > element.clientWidth + 2);
+    await expect(favoritesBrowser).toHaveCSS("scrollbar-width", "none");
+    if (hasHorizontalOverflow) {
+      await favoritesBrowser.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+      await expect.poll(() => favoritesBrowser.evaluate(element => element.scrollWidth - element.clientWidth - element.scrollLeft)).toBeLessThanOrEqual(1);
+      await favoritesBrowser.evaluate(element => { element.scrollLeft = 0; });
+      await expect.poll(() => favoritesBrowser.evaluate(element => element.scrollLeft)).toBe(0);
+    }
+    for (const row of await favoritesContent.getByTestId("favorite").all()) {
+      await expect(row.locator("img")).toHaveCount(0);
+      const marker = row.locator(".category-marker");
+      await expect(marker).toHaveAttribute("aria-hidden", "true");
+      const box = await marker.boundingBox();
+      expect(box!.width).toBe(36);
+      expect(box!.height).toBe(36);
+      await expect(row.locator(".favorite-card-heading")).toHaveCount(1);
+      const editActions = await row.locator(".favorite-edit-action").count();
+      await expect(row.locator(".favorite-actions>.button")).toHaveCount(2 + editActions);
+    }
+    if (width === 390 || width === 1440) {
+      await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 6000 });
+      await page.screenshot({ path: `artifacts/qa/favorites-adaptive-${width === 390 ? "mobile" : "desktop"}.png`, fullPage: true });
     }
     if (width < 768) { const island = page.getByRole("navigation", { name: "Navegação móvel" }); await expect(island).toBeVisible(); const box = await island.boundingBox(); expect(box!.width).toBeLessThan(width); expect(parseFloat(await island.evaluate(el => getComputedStyle(el).borderRadius))).toBeGreaterThanOrEqual(24); await island.getByRole("link", { name: "Compra atual", exact: true }).click(); await expect(island.getByRole("link", { name: "Compra atual", exact: true })).toHaveAttribute("aria-current", "page"); }
     else await page.goto("/purchase");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    for (const row of await page.getByTestId("purchase-item").all()) {
+    const purchaseRows = page.getByTestId("purchase-item").filter({ visible: true });
+    await expect(purchaseRows.first()).toBeVisible();
+    for (const row of await purchaseRows.all()) {
       await expect(row.locator("img")).toHaveCount(0);
       const marker = await row.locator(".category-marker").boundingBox();
       const status = await row.locator(".cart-toggle").boundingBox();

@@ -1035,24 +1035,6 @@ details .details-fields {
     width: 36px;
 }
 
-.view-toggle {
-    display: flex;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    border-radius: 10px;
-    padding: 2px;
-}
-
-.view-toggle .button {
-    width: 40px;
-    min-height: 40px;
-}
-
-.view-toggle [aria-pressed=true] {
-    color: var(--primary-ink);
-    background: var(--primary-soft);
-}
-
 .list .category-marker {
     width: 30px;
     height: 30px;
@@ -1190,10 +1172,6 @@ details .details-fields {
 }
 
 @media (max-width:767px) {
-
-    .view-toggle .button {
-        width: 35px;
-    }
 
     .search-input {
         padding-left: 10px;

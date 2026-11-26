@@ -114,9 +114,9 @@ Use isolated libSQL databases to verify empty and populated migration, repeated 
 
 `Finalize → appears in history → detail read-only → mutation rejected`.
 
-### E2E 07: View preference
+### E2E 07: Adaptive Favorites cards
 
-`Cards → List → reload/login again → List remains selected`.
+Open Favorites with each legacy preference. Verify that both values render the same card layout and that the card adapts to narrow and wide containers in both themes.
 
 ### E2E 08: Mobile navigation
 

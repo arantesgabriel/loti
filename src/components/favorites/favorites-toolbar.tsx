@@ -1,6 +1,6 @@
 "use client";
 import { useId } from "react";
-import { LayoutGrid, List, Plus, Search, SlidersHorizontal, X } from "lucide-react";
+import { Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { Button } from "../ui/button";
 import { useWorkspace } from "../workspace-provider";
 import { platforms, platformLabels } from "@/lib/domain/urls";
@@ -10,14 +10,13 @@ export type FavoriteFilters = { q: string; mine: string; person: string; platfor
 export function FavoritesToolbar({ values, open, onToggle, onChange, onNewCollection }: {
   values: FavoriteFilters; open: boolean; onToggle: () => void; onChange: (patch: Partial<FavoriteFilters>) => void; onNewCollection: () => void;
 }) {
-  const { data, busy, mutate } = useWorkspace();
+  const { data } = useWorkspace();
   const id = useId();
   const count = [values.person, values.mine, values.platform, values.qc, values.price, values.collection].filter(Boolean).length;
   const collections = <><option value="">Todas as coleções</option><option value="none">Sem coleção</option>{data.members.map(member => <optgroup key={member.id} label={member.id === data.currentUser.id ? "Minhas coleções" : `De ${member.name}`}>{data.collections.filter(c => c.ownerId === member.id).map(c => <option key={c.id} value={c.id}>{c.name}{member.id !== data.currentUser.id ? ` · ${member.name}` : ""}</option>)}</optgroup>)}</>;
   return <div className="favorites-tools">
     <div className="favorites-toolbar"><div className="search-input"><Search size={18} aria-hidden="true" /><input aria-label="Buscar favoritos" placeholder="Buscar favoritos…" maxLength={4000} value={values.q} onChange={event => onChange({ q: event.target.value })} />{values.q && <Button size="icon" variant="ghost" aria-label="Limpar busca" onClick={() => onChange({ q: "" })}><X size={16} aria-hidden="true" /></Button>}</div>
       <Button variant={open || count ? "soft" : "outline"} className="favorites-filter-toggle" aria-label="Filtros" aria-controls={`${id}-panel`} aria-expanded={open} onClick={onToggle}><SlidersHorizontal size={18} aria-hidden="true" /><span>Filtros</span>{count > 0 && <span className="favorites-filter-count">{count}</span>}</Button>
-      <div className="view-toggle" role="group" aria-label="Visualização">{([['list', 'Lista', List], ['cards', 'Cards', LayoutGrid]] as const).map(([view, label, Icon]) => <Button key={view} aria-label={label} title={label} aria-pressed={data.view === view} variant="ghost" size="icon" disabled={busy} onClick={() => { if (data.view !== view) void mutate("preference.view", view, undefined, null); }}><Icon size={18} aria-hidden="true" /></Button>)}</div>
     </div>
     <div className="mobile-collections"><div className="favorite-field"><label htmlFor={`${id}-mobile-collection`}>Coleção</label><select id={`${id}-mobile-collection`} aria-label="Filtrar por coleção" value={values.collection} onChange={event => onChange({ collection: event.target.value })}>{collections}</select></div><Button variant="outline" size="icon" aria-label="Nova coleção" title="Nova coleção" onClick={onNewCollection}><Plus size={18} aria-hidden="true" /></Button></div>
     {open && <div className="favorites-filter-panel" id={`${id}-panel`}>
@@ -34,7 +33,6 @@ export function ActiveFilterSummary({ values, onChange }: { values: FavoriteFilt
   const { data } = useWorkspace();
   const entries: { label: string; clear: Partial<FavoriteFilters> }[] = [];
   if (values.q) entries.push({ label: `Busca: ${values.q}`, clear: { q: "" } });
-  if (values.mine || values.person) entries.push({ label: values.mine ? "Meus favoritos" : `De ${data.members.find(member => member.id === values.person)?.name ?? "Pessoa"}`, clear: { mine: "", person: "" } });
   if (values.collection) entries.push({ label: values.collection === "none" ? "Sem coleção" : `Coleção: ${data.collections.find(collection => collection.id === values.collection)?.name ?? "Coleção"}`, clear: { collection: "" } });
   if (values.platform) entries.push({ label: platformLabels[values.platform as keyof typeof platformLabels], clear: { platform: "" } });
   if (values.qc) entries.push({ label: `QC: ${qcLabels[values.qc as keyof typeof qcLabels]}`, clear: { qc: "" } });

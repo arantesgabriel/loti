@@ -29,7 +29,7 @@ Approved server foundation (3 November 2026): each account may have one owner-on
 - duplicate-product warning without blocking save;
 - search by name/variation/notes;
 - filters by person, platform, collection, QC and price presence;
-- list and simple-card view modes;
+- one compact adaptive card layout;
 - view-mode preference persisted per user;
 - external “Abrir produto” action;
 - add any visible favorite to the active purchase.

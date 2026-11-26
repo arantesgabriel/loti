@@ -93,7 +93,7 @@
 
 ## User preferences
 
-56. Favorites view mode is per-user: `list` or `cards`.
+56. Stored Favorites view values (`list` or `cards`) remain per user for legacy compatibility. The screen uses the adaptive card for both values.
 57. View-mode preference persists across sessions/devices.
 58. Filters do not need to persist between sessions.
 

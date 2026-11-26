@@ -185,6 +185,7 @@ test("close, manual resume, skip and dismissed help remain distinct", async ({ p
   await expect(page.getByRole("heading", { name: "Favoritos", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Ajuda com Favoritos", exact: true }).click();
   await page.getByRole("button", { name: "Não mostrar mais dicas", exact: true }).click();
+  await expect(page.getByRole("complementary", { name: "Ajuda com Favoritos", exact: true })).toBeHidden();
   await expect(page.getByRole("button", { name: "Ajuda com Favoritos", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Ajuda com Favoritos", exact: true }).click();
   await expect(page.getByRole("button", { name: "Adicionar favorito", exact: true })).toBeVisible();

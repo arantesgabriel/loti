@@ -1,5 +1,4 @@
 import { test, expect } from "@playwright/test";
-import { mkdirSync } from "node:fs";
 
 test("favorite cards keep price, metadata and footer aligned across content variations", async ({ page }) => {
   const auth = await page.request.post("/api/auth/sign-in/email", { headers: { Origin: "http://localhost:3100" }, data: { email: "gabriel@loti.test", password: "Loti-Dev-Only-2026!" } });
@@ -20,40 +19,57 @@ test("favorite cards keep price, metadata and footer aligned across content vari
     const response = await page.request.post("/api/app", { headers, data: { operation: "favorite.save", workspaceId, input: { ...fields, url: `https://weidian.com/item.html?itemID=layout-${index}` } } });
     expect(response.ok()).toBe(true);
   }
-  await page.request.post("/api/app", { headers, data: { operation: "preference.view", workspaceId, input: "cards" } });
   await page.reload();
   await page.getByLabel("Buscar favoritos").fill("Alinhamento QA");
   const cards = page.getByTestId("favorite");
   await expect(cards).toHaveCount(6);
   await expect(cards.filter({ has: page.getByRole("button", { name: "Alinhamento QA · Camiseta Uniqlo", exact: true }) }).locator(".favorite-price")).toHaveText("Preço não informado");
   await expect(cards.filter({ hasText: "R$ 0,00" }).locator(".favorite-price")).toHaveText("R$ 0,00");
-  mkdirSync("artifacts/qa", { recursive: true });
-  for (const width of [320, 390, 768, 1024, 1440]) {
-    await page.setViewportSize({ width, height: 900 });
-    const geometry = await cards.evaluateAll(elements => elements.map(card => {
-      const bounds = card.getBoundingClientRect();
-      const areas = [".favorite-title", ".favorite-variant", ".favorite-price", ".favorite-meta", ".favorite-actions"];
-      return {
-        height: bounds.height,
-        offsets: areas.map(selector => card.querySelector(selector)!.getBoundingClientRect().top - bounds.top),
-        footerGap: bounds.bottom - card.querySelector(".favorite-actions")!.getBoundingClientRect().bottom,
-        titleHeight: card.querySelector(".favorite-title")!.getBoundingClientRect().height,
-        lineHeight: parseFloat(getComputedStyle(card.querySelector(".favorite-title")!).lineHeight),
-        contained: areas.every(selector => {
-          const box = card.querySelector(selector)!.getBoundingClientRect();
-          return box.left >= bounds.left && box.right <= bounds.right && box.bottom <= bounds.bottom;
-        }),
-      };
-    }));
-    for (const card of geometry) {
-      expect(card.contained).toBe(true);
-      expect(card.titleHeight).toBeCloseTo(Math.max(44, card.lineHeight * 2), 1);
-      expect(card.height).toBeCloseTo(geometry[0].height, 1);
-      expect(card.footerGap).toBeCloseTo(geometry[0].footerGap, 1);
-      card.offsets.forEach((offset, index) => expect(offset).toBeCloseTo(geometry[0].offsets[index], 1));
+  await expect(cards.first().getByRole("link", { name: "Abrir produto" })).toHaveAttribute("target", "_blank");
+  await expect(cards.first().getByRole("link", { name: "Abrir produto" })).toHaveAttribute("title", "Abrir produto");
+  await expect(cards.first().getByRole("button", { name: /^Editar / })).toBeVisible();
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(value => {
+      localStorage.setItem("loti.theme", value);
+      window.dispatchEvent(new StorageEvent("storage", { key: "loti.theme", newValue: value }));
+    }, theme);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    for (const [width, height] of [[360, 800], [390, 844], [430, 932], [768, 1024], [1366, 768], [1920, 1080]]) {
+      await page.setViewportSize({ width, height });
+      const geometry = await cards.evaluateAll(elements => elements.map(card => {
+        const bounds = card.getBoundingClientRect();
+        const rect = (selector: string) => card.querySelector(selector)!.getBoundingClientRect();
+        const heading = rect(".favorite-card-heading"), meta = rect(".favorite-meta");
+        const price = rect(".favorite-price"), actions = rect(".favorite-actions");
+        return {
+          wide: card.parentElement!.clientWidth >= 580,
+          headingBottom: heading.bottom, headingRight: heading.right,
+          metaBottom: meta.bottom, priceTop: price.top, priceLeft: price.left,
+          priceRight: price.right, actionsLeft: actions.left,
+          priceBottom: price.bottom, actionsTop: actions.top,
+          actionHeight: rect(".favorite-open-action").height,
+          contained: [heading, meta, price, actions].every(area => area.left >= bounds.left && area.right <= bounds.right && area.bottom <= bounds.bottom),
+        };
+      }));
+      for (const card of geometry) {
+        expect(card.contained).toBe(true);
+        expect(card.metaBottom).toBeLessThanOrEqual(card.headingBottom);
+        expect(card.actionHeight).toBe(card.wide ? 36 : 44);
+        expect(card.priceRight < card.actionsLeft || card.priceBottom < card.actionsTop).toBe(true);
+        if (card.wide) {
+          expect(card.headingRight).toBeLessThan(card.priceLeft);
+          expect(card.priceRight).toBeCloseTo(geometry[0].priceRight, 1);
+          expect(card.actionsLeft).toBeCloseTo(geometry[0].actionsLeft, 1);
+        } else {
+          expect(card.headingBottom).toBeLessThan(card.priceTop);
+        }
+      }
+      if (width === 360) expect(geometry[0].priceRight).toBeLessThan(geometry[0].actionsLeft);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      if (width === 390 || width === 1366 || (width === 360 && theme === "light")) {
+        await page.screenshot({ path: "artifacts/qa/favorite-adaptive/" + theme + "-" + width + ".png" });
+      }
     }
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    if (width === 390 || width === 1440) await page.screenshot({ path: `artifacts/qa/favorite-card-alignment-${width}.png`, fullPage: true });
   }
   await cards.filter({ hasText: "R$ 0,00" }).getByRole("button", { name: longName, exact: true }).click();
   await expect(page.getByRole("dialog").getByRole("heading", { name: longName, exact: true })).toBeVisible();

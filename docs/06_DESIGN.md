@@ -88,18 +88,13 @@ The UI should feel soft but not childish.
 - generous separation between groups;
 - no large gradients, glow or glossy glassmorphism.
 
-## Favorites view modes
+## Favorites card
 
-Users can choose:
-
-- **List** — denser, closest to Bookmark App structure;
-- **Cards** — simple, airy cards, not ecommerce product tiles.
-
-A persistent toggle must exist near search/filters. The setting is per user.
+Favorites use a single compact card that responds to the available content width. The title, owner and platform share the identity area. Price and actions sit alongside it in wider containers and move below it in narrower containers. Existing view preferences are retained for compatibility.
 
 ## Favorite visual content
 
-Do **not** use real product photos, listing thumbnails or large 3D renders in operational items; the current photo exception is the explicitly opened HubBuy QC gallery/viewer for validated `freePhotos`, with private previews for navigation and one selected original at a time. Operational items continue to use small functional category markers described in `07_PRODUCT_VISUALS.md`. A QC cover may appear on product cost lines/cards in Pacotes e custos only after the separate explicit Phase 3 authorization; do not prepare its layout ahead of that gate. Cards use a 36px tile (28px mobile) beside name/variation, with price, ownership and actions using the full card width. List markers are 30px (26px mobile). Purchase/History markers are 20–24px, quieter than the status control. Markers are decorative (`aria-hidden`); product names carry semantics.
+Do **not** use real product photos, listing thumbnails or large 3D renders in operational items; the current photo exception is the explicitly opened HubBuy QC gallery/viewer for validated `freePhotos`, with private previews for navigation and one selected original at a time. Operational items continue to use small functional category markers described in `07_PRODUCT_VISUALS.md`. A QC cover may appear on product cost lines/cards in Pacotes e custos only after the separate explicit Phase 3 authorization; do not prepare its layout ahead of that gate. The Favorites card uses a 36 px tile beside the title and metadata. Purchase/History markers are 20–24 px, quieter than the status control. Markers are decorative (`aria-hidden`) and product names carry semantics.
 
 ## Desktop Favorites
 
@@ -107,8 +102,8 @@ Use approved mockup `design/mockups/favorites-desktop.png` as structural referen
 
 - clean sidebar;
 - integrated collections;
-- title/search/filter/view-mode area;
-- restrained grid/list;
+- title, search and filters;
+- compact cards with aligned prices and actions;
 - visible open-product and add-to-purchase actions;
 - small neutral category markers; no large image area.
 
@@ -118,10 +113,10 @@ Use `design/mockups/favorites-mobile.png`:
 
 - strong page title;
 - `Todos / Meus`;
-- a single segmented control for `Todos` / `Meus`, visually distinct from individual member cards; the control uses functional icons and a neutral base, while member cards use avatars, full names and favorite counts; a full-option selection fill moves smoothly between them; the row scrolls horizontally on narrow screens and honors reduced-motion preferences;
-- the first person card gives a brief, reduced-motion-aware nudge to signal horizontal scrolling;
-- search + filter + list/card toggle;
-- compact item rows/cards;
+- a single scrollable row with `Todos` and `Meus`, followed by participant chips separated by a short divider. Each chip displays an avatar, a compact name, and the owner's total. Chips are 44 px tall on mobile and 42 px tall on desktop;
+- below the row, show the active scope with the participant's full name and one count of the results matching the active criteria;
+- search and filters;
+- compact cards with price and actions below the title and metadata;
 - rounded floating bottom navigation island;
 - new-favorite action uses a floating plus button at the lower right.
 

@@ -10,6 +10,7 @@ import { platforms } from "@/lib/domain/urls";
 import { normalizeText } from "@/lib/domain/categories";
 import { FavoriteEditor, type ClientFavorite } from "./favorite-editor";
 import { CollectionEditor } from "./collections";
+import { compactPersonNames, favoriteAvatarTone } from "./favorite-people";
 import { FavoriteItem } from "./favorite-item";
 import { FavoriteDetail, qcLabels } from "./favorite-detail";
 import { ActiveFilterSummary, FavoritesToolbar, type FavoriteFilters } from "./favorites-toolbar";
@@ -29,9 +30,11 @@ export function FavoritesScreen() {
   const returnFocus = useRef<HTMLElement | null>(null), resultsHeading = useRef<HTMLHeadingElement>(null);
   const focusTarget = useMemo(() => ({ get current() { return returnFocus.current?.isConnected ? returnFocus.current : resultsHeading.current; } }), []);
   const collectionId = params.get("collection") ?? "";
+  const requestedPerson = data.members.find(member => member.id === params.get("person"));
+  const mine = params.get("mine") === "1" || requestedPerson?.id === data.currentUser.id;
   const values: FavoriteFilters = {
-    q: params.get("q") ?? "", mine: params.get("mine") === "1" ? "1" : "",
-    person: data.members.some(member => member.id === params.get("person")) ? params.get("person")! : "",
+    q: params.get("q") ?? "", mine: mine ? "1" : "",
+    person: mine ? "" : requestedPerson?.id ?? "",
     platform: platforms.some(platform => platform === params.get("platform")) ? params.get("platform")! : "",
     qc: Object.hasOwn(qcLabels, params.get("qc") ?? "") ? params.get("qc")! : "",
     price: ["yes", "no"].includes(params.get("price") ?? "") ? params.get("price")! : "",
@@ -50,7 +53,10 @@ export function FavoritesScreen() {
       window.history.replaceState(null, "", "/favorites" + (query.size ? "?" + query : ""));
     }
   }
+  const members = useMemo(() => new Map(data.members.map(member => [member.id, member])), [data.members]);
+  const names = useMemo(() => compactPersonNames(data.members), [data.members]);
   const collection = data.collections.find(collection => collection.id === values.collection);
+  const context = values.mine ? "Meus favoritos" : values.person ? `Favoritos de ${requestedPerson?.name}` : "Todos os favoritos";
   const detail = data.favorites.find(favorite => favorite.id === detailId);
   const activePurchase = data.purchases.find(purchase => purchase.status === "active");
   const inPurchase = new Set(data.items.filter(item => item.purchaseId === activePurchase?.id && item.sourceFavoriteId).map(item => item.sourceFavoriteId));
@@ -70,13 +76,31 @@ export function FavoritesScreen() {
   function fallbackFocus() { if (!returnFocus.current?.isConnected) returnFocus.current = resultsHeading.current; }
 
   return <section className="favorites-screen">
-    <div className="page-heading"><div><h1>Favoritos</h1><p className="muted">{data.workspaceKind === "personal" ? "Seus produtos salvos, organizados do seu jeito." : "Produtos salvos pelo grupo, organizados do seu jeito."}</p></div><Button className="favorites-heading-add" onClick={event => openNew(event.currentTarget)} aria-label="Novo favorito"><Plus size={19} aria-hidden="true" />Novo favorito</Button></div>
-    <div className="favorites-help"><ContextHelp kind="favorites" onAction={() => { returnFocus.current = resultsHeading.current; setEditor("new"); }} active={!!editor || !!detail || !!remove || !!collectionEditor || queryNewCollection} /></div>
+    <div className="page-heading favorites-header">
+      <div><h1>Favoritos</h1><p className="muted">{data.workspaceKind === "personal" ? "Seus produtos salvos, organizados do seu jeito." : "Produtos salvos pelo grupo, organizados do seu jeito."}</p></div>
+      <ContextHelp kind="favorites" onAction={() => { returnFocus.current = resultsHeading.current; setEditor("new"); }} active={!!editor || !!detail || !!remove || !!collectionEditor || queryNewCollection} />
+      <Button className="favorites-heading-add" onClick={event => openNew(event.currentTarget)} aria-label="Novo favorito"><Plus size={19} aria-hidden="true" />Novo favorito</Button>
+    </div>
     <Button className="favorites-mobile-add" onClick={event => openNew(event.currentTarget)} aria-label="Novo favorito"><Plus size={24} aria-hidden="true" /></Button>
-    {data.favorites.length > 0 && <><PeopleRail values={values} onChange={updateFilters} /><FavoritesToolbar values={values} open={filters} onToggle={() => setFilters(!filters)} onChange={updateFilters} onNewCollection={() => setCollectionEditor("new")} /><ActiveFilterSummary values={values} onChange={updateFilters} /></>}
-    <div className="favorites-results-heading"><div><h2 ref={resultsHeading} tabIndex={-1}>{collection ? <><Folder size={17} aria-hidden="true" />{collection.name}</> : <span className="favorites-result-count">{results.length} {results.length === 1 ? "favorito" : "favoritos"}</span>}</h2>{collection && <p className="muted" role="status">{results.length} {results.length === 1 ? "favorito" : "favoritos"}{collection && (collection.ownerId === data.currentUser.id ? " · Sua coleção" : " · De " + data.members.find(member => member.id === collection.ownerId)?.name)}</p>}</div>{collection?.ownerId === data.currentUser.id && <Button size="sm" variant="ghost" onClick={() => setCollectionEditor(collection)}><Pencil size={15} aria-hidden="true" />Editar coleção</Button>}</div>
-    <div className={`favorites-content ${data.view}`} data-testid="favorites-content">{results.map(favorite => <FavoriteItem key={favorite.id} favorite={favorite} ownerName={data.members.find(member => member.id === favorite.ownerId)?.name ?? "Participante"} isOwner={favorite.ownerId === data.currentUser.id} inPurchase={inPurchase.has(favorite.id)} purchaseHref={purchaseHref(favorite)} onDetail={trigger => { returnFocus.current = trigger; setDetailId(favorite.id); }} onEdit={trigger => { returnFocus.current = trigger; setEditor(favorite); }} />)}</div>
-    {!results.length && <EmptyState icon={Bookmark} title={data.favorites.length ? "Nenhum favorito por aqui" : "Seu próximo achado começa aqui"} description={data.favorites.length ? "Ajuste a busca ou os filtros para encontrar o que procura." : data.workspaceKind === "personal" ? "Salve produtos e organize coleções que só você pode acessar." : "Salve um produto pelo link e compartilhe seus achados com o grupo."}>{!data.favorites.length ? <Button className="favorites-empty-create" onClick={event => openNew(event.currentTarget)}><Plus size={18} aria-hidden="true" />Novo favorito</Button> : hasCriteria && <Button variant="outline" onClick={() => updateFilters({ q: "", mine: "", person: "", platform: "", qc: "", price: "", collection: "" })}>Ver todos os favoritos</Button>}</EmptyState>}
+    <PeopleRail names={names} values={values} onChange={updateFilters} />
+    <div className="favorites-results-heading"><div><h2 ref={resultsHeading} tabIndex={-1}>{context}</h2><p className="muted" role="status">{results.length} {results.length === 1 ? "produto" : "produtos"}</p></div></div>
+    {(data.favorites.length > 0 || hasCriteria) && <><FavoritesToolbar values={values} open={filters} onToggle={() => setFilters(!filters)} onChange={updateFilters} onNewCollection={() => setCollectionEditor("new")} /><ActiveFilterSummary values={values} onChange={updateFilters} /></>}
+    {collection && <div className="favorites-collection-heading">
+      <div><h3><Folder size={17} aria-hidden="true" />{collection.name}</h3><p className="muted">{collection.ownerId === data.currentUser.id ? "Sua coleção" : "De " + (data.members.find(member => member.id === collection.ownerId)?.name ?? "Participante")}</p></div>
+      {collection.ownerId === data.currentUser.id && <Button size="sm" variant="ghost" onClick={() => setCollectionEditor(collection)}><Pencil size={15} aria-hidden="true" />Editar coleção</Button>}
+    </div>}
+    <div className="favorites-cards-region"><div className="favorites-content" data-testid="favorites-content">
+      {results.map(favorite => {
+        const ownerName = members.get(favorite.ownerId)?.name ?? "Participante";
+        const name = names.get(favorite.ownerId);
+        const ownerLabel = name ? [name.first, name.suffix].filter(Boolean).join(" ") : ownerName;
+        return <FavoriteItem key={favorite.id} favorite={favorite} ownerName={ownerName} ownerLabel={ownerLabel}
+          isOwner={favorite.ownerId === data.currentUser.id} inPurchase={inPurchase.has(favorite.id)} purchaseHref={purchaseHref(favorite)}
+          onDetail={trigger => { returnFocus.current = trigger; setDetailId(favorite.id); }}
+          onEdit={trigger => { returnFocus.current = trigger; setEditor(favorite); }} />;
+      })}
+    </div></div>
+    {!results.length && <EmptyState icon={Bookmark} title={hasCriteria ? "Nenhum favorito por aqui" : "Seu próximo achado começa aqui"} description={hasCriteria ? "Ajuste a busca ou os filtros para encontrar o que procura." : data.workspaceKind === "personal" ? "Salve produtos e organize coleções que só você pode acessar." : "Salve um produto pelo link e compartilhe seus achados com o grupo."}>{hasCriteria ? <Button variant="outline" onClick={() => updateFilters({ q: "", mine: "", person: "", platform: "", qc: "", price: "", collection: "" })}>Ver todos os favoritos</Button> : <Button className="favorites-empty-create" onClick={event => openNew(event.currentTarget)}><Plus size={18} aria-hidden="true" />Novo favorito</Button>}</EmptyState>}
     {editor && <FavoriteEditor key={editor === "new" ? "new" : editor.id} favorite={editor === "new" ? undefined : editor} initialCollectionId={collection?.ownerId === data.currentUser.id ? collection.id : ""} returnFocusTo={focusTarget} onClose={() => { fallbackFocus(); setEditor(null); }} onExisting={favorite => { setEditor(null); setDetailId(favorite.id); }} />}
     {detail && <FavoriteDetail favorite={detail} ownerName={data.members.find(member => member.id === detail.ownerId)?.name ?? "Participante"} collectionName={data.collections.find(collection => collection.id === detail.collectionId)?.name} isOwner={detail.ownerId === data.currentUser.id} inPurchase={inPurchase.has(detail.id)} purchaseHref={purchaseHref(detail)} returnFocusTo={focusTarget} onClose={() => { fallbackFocus(); setDetailId(null); }} onEdit={() => { setEditor(detail); setDetailId(null); }} onDelete={() => setRemove(detail)} />}
     <FavoriteDelete favorite={remove} onClose={() => setRemove(null)} onDeleted={() => { returnFocus.current = resultsHeading.current; setDetailId(null); setRemove(null); }} busy={busy} />
@@ -89,30 +113,44 @@ function FavoriteDelete({ favorite, onClose, onDeleted, busy }: { favorite: Clie
   return <Confirm open={!!favorite} onOpenChange={open => { if (!open && !busy) onClose(); }} title="Excluir favorito?" description="Os itens já adicionados às compras continuam salvos." label="Excluir favorito" danger busy={busy} onConfirm={async () => { if (favorite && await mutate("favorite.delete", undefined, favorite.id, "Favorito excluído")) onDeleted(); }} />;
 }
 
-function PeopleRail({ values, onChange }: { values: FavoriteFilters; onChange: (patch: Partial<FavoriteFilters>) => void }) {
+function PeopleRail({ names, values, onChange }: { names: ReturnType<typeof compactPersonNames>; values: FavoriteFilters; onChange: (patch: Partial<FavoriteFilters>) => void }) {
   const { data } = useWorkspace();
-  const rail = useRef<HTMLDivElement>(null), options = useRef(new Map<string, HTMLButtonElement>());
-  const [selection, setSelection] = useState<{ left: number; width: number } | null>(null);
-  const [fades, setFades] = useState({ left: false, right: false });
-  const active = values.mine ? "mine" : values.person || "all";
+  const rail = useRef<HTMLDivElement>(null);
+  const selected = useRef<HTMLButtonElement>(null);
+  const active = values.mine ? "mine" : values.person ? "person" : "all";
+  const people = data.members.filter(member => member.id !== data.currentUser.id);
+  const counts = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const favorite of data.favorites) totals.set(favorite.ownerId, (totals.get(favorite.ownerId) ?? 0) + 1);
+    return totals;
+  }, [data.favorites]);
+
   useLayoutEffect(() => {
     const element = rail.current;
-    function update() {
-      const option = options.current.get(active);
-      if (option) setSelection(current => current?.left === option.offsetLeft && current.width === option.offsetWidth ? current : { left: option.offsetLeft, width: option.offsetWidth });
-      if (element) {
-        const next = { left: element.scrollLeft > 2, right: element.scrollWidth - element.clientWidth - element.scrollLeft > 2 };
-        setFades(current => current.left === next.left && current.right === next.right ? current : next);
-      }
-    }
-    const observer = new ResizeObserver(update);
-    if (element) { observer.observe(element); Array.from(element.children).forEach(child => observer.observe(child)); element.addEventListener("scroll", update, { passive: true }); }
-    update();
-    return () => { observer.disconnect(); element?.removeEventListener("scroll", update); };
-  }, [active, data.members.length]);
-  return <div className={`favorites-browser${fades.left ? " has-fade-left" : ""}${fades.right ? " has-fade-right" : ""}`} ref={rail} role="group" aria-label="Filtrar favoritos por pessoa" style={{ "--selection-left": (selection?.left ?? 0) + "px", "--selection-width": (selection?.width ?? 0) + "px" } as React.CSSProperties}>
-    <span className={`favorite-selection${selection ? " ready" : ""}`} aria-hidden="true" />
-    <div className="favorite-modes" role="group" aria-label="Favoritos">{([["all", "Todos", Users], ["mine", "Meus", Bookmark]] as const).map(([key, label, Icon]) => <button key={key} type="button" ref={element => { if (element) options.current.set(key, element); else options.current.delete(key); }} className={`favorite-mode${active === key ? " selected" : ""}`} aria-pressed={active === key} onClick={() => onChange({ mine: key === "mine" ? "1" : "", person: "" })}><Icon size={16} aria-hidden="true" /><span>{label}</span><small>{key === "all" ? data.favorites.length : data.favorites.filter(favorite => favorite.ownerId === data.currentUser.id).length}</small></button>)}</div>
-    {data.members.filter(member => member.id !== data.currentUser.id).map(member => <button key={member.id} type="button" ref={element => { if (element) options.current.set(member.id, element); else options.current.delete(member.id); }} className={`favorite-person${active === member.id ? " selected" : ""}`} aria-pressed={active === member.id} title={member.name} onClick={() => onChange({ mine: "", person: active === member.id ? "" : member.id })}><Avatar name={member.name} /><span className="favorite-person-copy"><strong>{member.name}</strong><span>{data.favorites.filter(favorite => favorite.ownerId === member.id).length} {data.favorites.filter(favorite => favorite.ownerId === member.id).length === 1 ? "favorito" : "favoritos"}</span></span></button>)}
+    const option = selected.current;
+    if (!element || !option) return;
+    const viewport = element.getBoundingClientRect();
+    const chip = option.getBoundingClientRect();
+    if (chip.left < viewport.left + 2) element.scrollLeft += chip.left - viewport.left - 2;
+    else if (chip.right > viewport.right - 2) element.scrollLeft += chip.right - viewport.right + 2;
+  }, [active, values.person]);
+
+  return <div className="favorites-browser" ref={rail} role="group" aria-label="Filtrar favoritos por pessoa">
+    {([["all", "Todos", Users, data.favorites.length], ["mine", "Meus", Bookmark, counts.get(data.currentUser.id) ?? 0]] as const).map(([key, label, Icon, count]) =>
+      <button key={key} ref={active === key ? selected : undefined} type="button" className="favorite-mode" aria-pressed={active === key} onClick={() => onChange({ mine: key === "mine" ? "1" : "", person: "" })}>
+        <Icon size={16} aria-hidden="true" /><span>{label}</span><small>{count}</small>
+      </button>)}
+    {people.length > 0 && <span className="favorites-browser-divider" aria-hidden="true" />}
+    {people.map(member => {
+      const count = counts.get(member.id) ?? 0;
+      const name = names.get(member.id)!;
+      const pressed = values.person === member.id;
+      const label = name.suffix ? `${name.first} ${name.suffix}, ${member.name}` : member.name;
+      return <button key={member.id} ref={pressed ? selected : undefined} type="button" className="favorite-person" aria-pressed={pressed} title={member.name} aria-label={`${label}, ${count} ${count === 1 ? "favorito" : "favoritos"}`} onClick={() => onChange({ mine: "", person: pressed ? "" : member.id })}>
+        <span className="favorite-person-avatar" data-tone={favoriteAvatarTone(member.id)}><Avatar name={member.name} /></span>
+        <span className="favorite-person-name"><span>{name.first}</span>{name.suffix && <> <span>{name.suffix}</span></>}</span>
+        <small>{count}</small>
+      </button>;
+    })}
   </div>;
 }
