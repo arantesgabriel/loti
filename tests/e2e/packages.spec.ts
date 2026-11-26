@@ -133,7 +133,7 @@ test("personal warehouse arrival, explicit package assembly, and manual freight 
   await expect(page.locator(".mobile-island a")).toHaveCount(5);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.getByRole("button", { name: "Informar frete", exact: true }).first().click();
+  await page.getByRole("button", { name: "Informar orçamento do frete", exact: true }).first().click();
   const freight = page.getByRole("dialog");
   await freight.getByLabel("Situação").selectOption("known");
   await freight.getByLabel("Valor conhecido em reais").fill("25,00");
