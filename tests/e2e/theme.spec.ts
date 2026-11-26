@@ -84,7 +84,9 @@ test("cross-tab theme changes preserve an open portal, focus and unsaved fields"
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await settings.close();
   await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("dialog", { name: "Descartar alterações?", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Descartar alterações", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Novo favorito", exact: true })).toBeFocused();
 });
 

@@ -15,7 +15,7 @@ type Workspace = {
   busy: boolean;
   switching: boolean;
   hasOpenEditor: boolean;
-  mutate: (operation: Operation, input?: unknown, id?: string, message?: string) => Promise<boolean>;
+  mutate: (operation: Operation, input?: unknown, id?: string, message?: string | null) => Promise<boolean>;
   refresh: () => Promise<RefreshResult>;
   updateProfileName: (name: string) => Promise<RefreshResult>;
   switchWorkspace: (workspaceId: string, discardDraft?: boolean) => Promise<WorkspaceSwitchResult>;
@@ -90,7 +90,7 @@ export function WorkspaceProvider({ initialData, children }: { initialData: Clie
 
   useEffect(() => { window.addEventListener("focus", refresh); return () => window.removeEventListener("focus", refresh); }, [refresh]);
 
-  async function mutate(operation: Operation, input?: unknown, id?: string, message = "Alterações salvas") {
+  async function mutate(operation: Operation, input?: unknown, id?: string, message: string | null = "Alterações salvas") {
     if (switchingRef.current) {
       toast.error("Aguarde o carregamento do espaço antes de salvar.");
       return false;
@@ -116,7 +116,7 @@ export function WorkspaceProvider({ initialData, children }: { initialData: Clie
       const nextData = result.data as ClientData;
       if (version === dataVersion.current && nextData.workspaceId === expectedWorkspaceId && activeWorkspaceId.current === expectedWorkspaceId) publish(nextData);
       else if (activeWorkspaceId.current === expectedWorkspaceId) void refresh();
-      toast.success(message);
+      if (message !== null) toast.success(message);
       window.dispatchEvent(new CustomEvent("loti:domain-committed", { detail: operation }));
       return true;
     } catch {

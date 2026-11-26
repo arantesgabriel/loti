@@ -1,9 +1,9 @@
 import { test, expect } from "@playwright/test";
 import { login } from "./helpers";
 test("private routes redirect and Better Auth direct signup stays disabled", async ({ page, request }) => {
-  for (const path of ["/favorites", "/purchase", "/history", "/history/private-id", "/profile"]) { await page.goto(path); await expect(page).toHaveURL(/\/login/); }
+  for (const path of ["/favorites", "/purchase", "/history", "/history/private-id", "/profile"]) { await page.goto(path, { waitUntil: "domcontentloaded" }); await expect(page).toHaveURL(/\/login/); }
   await expect(page.getByRole("link", { name: "Criar conta", exact: true })).toBeVisible();
-  await page.goto("/signup"); await expect(page.getByRole("heading", { name: "Crie seu espaço no Loti." })).toBeVisible();
+  await page.goto("/signup", { waitUntil: "domcontentloaded" }); await expect(page.getByRole("heading", { name: "Crie seu espaço no Loti." })).toBeVisible();
   const health = await request.get("/api/health"); expect(health.status()).toBe(200); expect(await health.json()).toEqual({ status: "ok", database: "ok" });
   const app = await request.get("/api/app"); expect(app.status()).toBe(401);
   const r = await request.post("/api/auth/sign-up/email", { data: { name: "Public", email: "public@loti.test", password: "Loti-Dev-Only-2026!" }, headers: { Origin: "http://localhost:3100" } }); expect(r.ok()).toBe(false);
@@ -22,7 +22,7 @@ test("another member sees the favorite and cannot mutate it", async ({ page }) =
 });
 test("view preference survives reload and a new login", async ({ page }) => {
   await login(page); await page.getByRole("button", { name: "Cards", exact: true }).click(); await expect(page.getByTestId("favorites-content")).toHaveClass(/cards/); await page.reload(); await expect(page.getByRole("button", { name: "Cards", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: "Lista", exact: true }).click(); await page.getByRole("link", { name: /^Perfil(?: e configurações)?$/ }).click(); await page.getByRole("button", { name: "Sair da conta", exact: true }).click(); await expect(page).toHaveURL(/\/login/); await login(page); await expect(page.getByTestId("favorites-content")).toHaveClass(/list/);
+  await page.getByRole("button", { name: "Lista", exact: true }).click(); await page.getByRole("link", { name: /^Perfil(?: e configurações)?$/ }).click(); await page.getByRole("tab", { name: "Ações da conta", exact: true }).click(); await page.getByRole("button", { name: "Sair da conta", exact: true }).click(); await expect(page).toHaveURL(/\/login/); await login(page); await expect(page.getByTestId("favorites-content")).toHaveClass(/list/);
 });
 test("collections preserve favorites on deletion", async ({ page }) => {
   await login(page); await page.getByRole("link", { name: "Nova coleção", exact: true }).click(); await page.getByLabel("Nome da coleção").fill("Coleção E2E"); await page.getByRole("button", { name: "Salvar coleção" }).click(); await expect(page.getByRole("dialog")).toHaveCount(0);

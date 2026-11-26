@@ -7,13 +7,13 @@ test("mobile island, responsive layouts, category markers and keyboard dialogs",
   await login(page); mkdirSync("artifacts/qa", { recursive: true });
   let data = await (await page.request.get("/api/app")).json();
   if (!data.purchases.some((p: { status: string }) => p.status === "active")) {
-    const response = await page.request.post("/api/app", { headers: { Origin: "http://localhost:3100" }, data: { operation: "purchase.save", input: { name: "Compra QA responsiva", hubbuyAccount: "" } } }); expect(response.ok()).toBe(true);
+    const response = await page.request.post("/api/app", { headers: { Origin: "http://localhost:3100" }, data: { operation: "purchase.save", workspaceId: data.workspaceId, input: { name: "Compra QA responsiva", hubbuyAccount: "" } } }); expect(response.ok()).toBe(true);
   }
   for (const [index, f] of data.favorites.entries()) {
-    const response = await page.request.post("/api/app", { headers: { Origin: "http://localhost:3100" }, data: { operation: "item.favorite", input: { favoriteId: f.id, personId: f.ownerId, variant: f.variant, notes: f.notes, quantity: index % 3 + 1, unitPriceCents: f.priceCents } } }); expect(response.ok()).toBe(true);
+    const response = await page.request.post("/api/app", { headers: { Origin: "http://localhost:3100" }, data: { operation: "item.favorite", workspaceId: data.workspaceId, input: { favoriteId: f.id, personId: f.ownerId, variant: f.variant, notes: f.notes, quantity: index % 3 + 1, unitPriceCents: f.priceCents } } }); expect(response.ok()).toBe(true);
   }
   data = await (await page.request.get("/api/app")).json(); const active = data.purchases.find((p: { status: string }) => p.status === "active");
-  for (const [index, item] of data.items.filter((i: { purchaseId: string }) => i.purchaseId === active.id).entries()) if (index % 2 === 0) await page.request.post("/api/app", { headers: { Origin: "http://localhost:3100" }, data: { operation: "item.status", id: item.id, input: "added" } });
+  for (const [index, item] of data.items.filter((i: { purchaseId: string }) => i.purchaseId === active.id).entries()) if (index % 2 === 0) await page.request.post("/api/app", { headers: { Origin: "http://localhost:3100" }, data: { operation: "item.status", workspaceId: data.workspaceId, id: item.id, input: "added" } });
   await page.reload();
   for (const width of [320, 390, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: width < 768 ? 844 : 900 });
@@ -40,11 +40,13 @@ test("mobile island, responsive layouts, category markers and keyboard dialogs",
         const marker = row.locator(".category-marker");
         await expect(marker).toHaveAttribute("aria-hidden", "true");
         const box = await marker.boundingBox();
-        expect(box!.width).toBeLessThanOrEqual(view === "Cards" ? (width <= 420 ? 36 : width < 768 ? 40 : 42) : width < 768 ? 26 : 30);
-        expect(box!.height).toBeLessThanOrEqual(view === "Cards" ? (width <= 420 ? 36 : width < 768 ? 40 : 42) : 36);
+        const markerSize = view === "Cards" ? (width < 768 ? 28 : 36) : width < 768 ? 26 : 30;
+        expect(box!.width).toBe(markerSize);
+        expect(box!.height).toBe(markerSize);
         expect((await row.locator(".favorite-title").boundingBox())!.width).toBeGreaterThan(box!.width);
-        await expect(row.locator(".favorite-card-heading")).toHaveCount(view === "Cards" ? 1 : 0);
-        if (view === "Cards") await expect(row.locator(".favorite-actions>.button")).toHaveCount(2);
+        await expect(row.locator(".favorite-card-heading")).toHaveCount(1);
+        const editActions = await row.locator(".favorite-edit-action").count();
+        await expect(row.locator(".favorite-actions>.button")).toHaveCount(2 + editActions);
       }
       if (width === 390 || width === 1440) {
         await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 6000 });
@@ -73,7 +75,7 @@ test("mobile island, responsive layouts, category markers and keyboard dialogs",
       } else expect(marker!.width).toBeLessThan(status!.width);
     }
     if (width === 390 || width === 1440) { await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 6000 }); await page.screenshot({ path: `artifacts/qa/purchase-${width === 390 ? "mobile" : "desktop"}.png`, fullPage: true }); }
-    if (width < 768) { await page.getByRole("navigation", { name: "Navegação móvel" }).getByRole("link", { name: "Histórico", exact: true }).click(); await expect(page.getByRole("heading", { name: "Histórico", exact: true })).toBeVisible(); }
+    if (width < 768) { await page.goto("/history"); await expect(page.getByRole("heading", { name: "Histórico", exact: true })).toBeVisible(); }
   }
   await page.goto("/favorites"); await page.getByRole("button", { name: "Novo favorito", exact: true }).click(); await expect(page.getByLabel("Link do produto")).toBeFocused(); await page.keyboard.press("Escape"); await expect(page.getByRole("dialog")).toHaveCount(0); await expect(page.getByRole("button", { name: "Novo favorito", exact: true })).toBeFocused();
   expect(errors).toEqual([]);

@@ -47,7 +47,7 @@ test("favorite cards keep price, metadata and footer aligned across content vari
     }));
     for (const card of geometry) {
       expect(card.contained).toBe(true);
-      expect(card.titleHeight).toBeCloseTo(card.lineHeight * 2, 1);
+      expect(card.titleHeight).toBeCloseTo(Math.max(44, card.lineHeight * 2), 1);
       expect(card.height).toBeCloseTo(geometry[0].height, 1);
       expect(card.footerGap).toBeCloseTo(geometry[0].footerGap, 1);
       card.offsets.forEach((offset, index) => expect(offset).toBeCloseTo(geometry[0].offsets[index], 1));
