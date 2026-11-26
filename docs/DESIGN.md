@@ -136,3 +136,11 @@ As ações do detalhe abrem formulários reais de custos, correção adicional e
 A curadoria pública preserva o hero ENEBINHA e o sistema Loti: fonte Geist, tokens semânticos, raios de 10 px nos controles e 16 px nas superfícies, segmented/search-input, Button e Surface. Fornecedores usam largura integral e categorias em uma barra horizontal; Guias tem um tutorial principal e sete complementares; Comunidade usa seis cards compactos de canais. Cada aba mantém sua busca. Todos revela três fornecedores por categoria antes de expandir.
 
 O switch Sol/Lua com thumb foi extraído literalmente do shell para ThemeSwitch, consumido no público e no app. As três opções de tema reutilizam ProfileTheme, sem mudar provider, armazenamento ou bootstrap. O único movimento contínuo é o letreiro (ticker) já aprovado, com controles e reduced motion. D7 continua em 0/73 assets de fornecedores disponíveis; marcas editoriais não substituem identidades de vendedores. Diagnóstico, inventário e evidências: [relatório V2.2](audits/2026-11-06_ENEBINHA_V22.md).
+
+## Recargas em Contas HubBuy
+
+A proposta C organiza cada lançamento em um card compacto e abre um drawer com os dados da mesma leitura autorizada. O card prioriza o valor da recarga em CNY; principal, taxa, saldo disponível do lote e financiadores ocupam uma malha que responde à largura útil do painel. A taxa pendente positiva fica visível junto à ação de detalhes. Recargas anuladas continuam identificadas no histórico.
+
+O drawer usa o cabeçalho e o rodapé fixos de `Surface`. Exibe a composição em BRL, recuperação e saldo em CNY, taxas atribuída e pendente, parcelas por financiador, ocorrência, registro e referência externa quando disponível. “Saldo disponível do lote” é o montante remanescente das parcelas do crédito que originou a recarga. Os avatares usam iniciais e as cores determinísticas de Favoritos.
+
+O aviso de exclusão e arquivamento fica junto ao saldo, com as condições de exibição da conta. Skeleton, retry e paginação pertencem à seção. A revalidação mantém as páginas já visíveis até receber o novo histórico da mesma conta. O reveal é limitado aos três primeiros cards, e a transição numérica só ocorre quando o valor confirmado do mesmo registro muda. A preferência por movimento reduzido apresenta os valores diretamente.
