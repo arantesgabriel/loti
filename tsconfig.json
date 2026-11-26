@@ -45,7 +45,9 @@
     ".next-orders-transition-build/types/**/*.ts",
     ".next-orders-transition-build/dev/types/**/*.ts",
     ".next-freight-review/types/**/*.ts",
-    ".next-freight-review/dev/types/**/*.ts"
+    ".next-freight-review/dev/types/**/*.ts",
+    ".next-favorites-audit/types/**/*.ts",
+    ".next-favorites-audit/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
