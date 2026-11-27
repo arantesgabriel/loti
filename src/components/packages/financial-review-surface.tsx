@@ -59,9 +59,9 @@ export function FinancialReview({ value, members }: { value: Review; members: { 
     {value.allocations && <details><summary>Cálculo por unidade e participante</summary><p className="muted">Cada unidade física conta uma vez. A parcela compartilhada segue os pesos preservados do produto.</p>{value.allocations.map(group=><section key={group.component}><h4>{group.component==="native"?"Obrigação nativa":group.component==="fee"?"Taxa BRL":"Base histórica BRL"}</h4><ul>{group.allocations.map((row,index)=><li key={index}>{value.content?.labels?.[row.costItemId]??"Produto"} · unidade {row.unitIndex+1} · {person(row.personId)} · {row.sourceId && sourceOwners.has(row.sourceId) && `fonte ${sourceOwners.get(row.sourceId)} · `}{group.component==="native" && value.nativeCurrency!=="BRL"?formatCnyMinor(row.amountMinor):formatBrlMinor(row.amountMinor)}</li>)}</ul></section>)}</details>}
   </div>;
 }
-export function FinancialReviewSurface({ title, description, url, previewOperation, confirmOperation, makeCommand, children, onClose, onRefresh, identity, revisionKey, approval, confirmLabel = "Confirmar registro" }: {
+export function FinancialReviewSurface({ title, description, url, previewOperation, confirmOperation, makeCommand, children, onClose, onRefresh, onConfirmed, identity, revisionKey, approval, confirmLabel = "Confirmar registro" }: {
   title: string; description: string; url: string; previewOperation: string; confirmOperation: string; makeCommand: () => Record<string, unknown>;
-  children: React.ReactNode; onClose: () => void; onRefresh: () => Promise<void>; identity: string; revisionKey?: string; approval?: (review: Review, command: Record<string, unknown>) => {label: string; apply: (command: Record<string, unknown>) => Record<string, unknown>} | undefined; confirmLabel?: string;
+  children: React.ReactNode; onClose: () => void; onRefresh: () => Promise<void>; onConfirmed?: () => void; identity: string; revisionKey?: string; approval?: (review: Review, command: Record<string, unknown>) => {label: string; apply: (command: Record<string, unknown>) => Record<string, unknown>} | undefined; confirmLabel?: string;
 }) {
   const { data, registerWorkspaceDraft } = useWorkspace();
   const key = `loti.finance:${data.currentUser.id}:${data.workspaceId}:${identity}:${confirmOperation}`;
@@ -92,13 +92,19 @@ export function FinancialReviewSurface({ title, description, url, previewOperati
     try { sessionStorage.setItem(key, JSON.stringify(command)); } catch { setError("Libere o armazenamento da sessão para guardar a tentativa e recuperar uma resposta perdida."); return; }
     setPending(command); setBusy(true); setError("");
     const response = await costRequest(url, { operation: confirmOperation, command }, data.workspaceId);
-    setBusy(false);
     if (!response.ok) {
+      setBusy(false);
       if (response.status >= 400 && response.status < 500) { clearPending(); invalidate(); await onRefresh(); setError(response.error ?? "Confira uma nova prévia."); }
       else setError("A resposta ficou incerta. Confira a mesma tentativa abaixo antes de iniciar outra.");
       return;
     }
-    clearPending(); await onRefresh(); onClose();
+    clearPending();
+    try { await onRefresh(); }
+    finally {
+      onConfirmed?.();
+      setBusy(false);
+      onClose();
+    }
   }
   const visibleReview = reviewKey === revisionKey ? review : null;
   const consent = visibleReview && prepared ? approval?.(visibleReview, prepared) : undefined;

@@ -1,6 +1,14 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
+import * as Menu from "@radix-ui/react-dropdown-menu";
+import { ArrowLeftRight, Ellipsis, Wallet } from "lucide-react";
+import { Avatar } from "@/components/shared";
+import { favoriteAvatarTone } from "@/components/favorites/favorite-people";
+import { LoadingStatus, PendingLabel, Skeleton } from "@/components/ui/loading";
+import { PackageSurface } from "./package-surface";
+import { AnimatedPackageAmount, PackageConsultations } from "./package-detail-presentation";
+import { summarizeFreightFunding } from "./package-funding-summary";
 import { Button } from "@/components/ui/button";
 import { useWorkspace } from "@/components/workspace-provider";
 import type { packageFreightServices } from "@/lib/domain/package-freight-services";
@@ -72,7 +80,7 @@ function SettlementForm({value,topups,url,onClose,onRefresh}:{value:Finance;topu
     <FinancialOccurrence date={date} setDate={setDate} reason={reason} setReason={setReason}/>
   </FinancialReviewSurface>;
 }
-function ReceiptForm({value,claim,original,reverse,url,onClose,onRefresh}:{value:Finance;claim?:Claim;original?:Receipt;reverse?:boolean;url:string;onClose:()=>void;onRefresh:()=>Promise<void>}){
+function ReceiptForm({value,claim,original,reverse,url,onClose,onRefresh,onRecorded}:{value:Finance;claim?:Claim;original?:Receipt;reverse?:boolean;url:string;onClose:()=>void;onRefresh:()=>Promise<void>;onRecorded:()=>void}){
   const {data}=useWorkspace(),settlement=value.settlement!,latest=settlement.latest!;
   const debtor=claim?.debtorId??original!.creditorId,creditor=claim?.creditorId??original!.debtorId;
   const eligible=settlement.claims.filter(row=>row.current&&row.currency==="BRL"&&row.debtorId===debtor&&row.creditorId===creditor&&row.outstandingMinor>0);
@@ -81,13 +89,13 @@ function ReceiptForm({value,claim,original,reverse,url,onClose,onRefresh}:{value
   const single = eligible.length === 1 ? eligible[0] : undefined;
   const observed = draftMinor(amount, "BRL");
   const available = eligible.reduce((sum, row) => sum + row.outstandingMinor, 0);
-  const direction = `${person(debtor)} → ${person(creditor)}`;
+  const direction = `${person(debtor)} pagou a ${person(creditor)}`;
   const makeCommand=()=>{
     const common={expectedRevision:value.freight.pkg.revision,occurredAt:new Date(date).toISOString(),reason};
     if(reverse)return {...common,receiptId:original!.id,confirmedRegistrationError:true};
     return {...common,versionId:latest.id,debtorId:debtor,creditorId:creditor,amountBrlCents:moneyValue(amount,"BRL"),allocations:Object.entries(single?{[single.id]:inputMoney(Math.min(single.outstandingMinor,moneyValue(amount,"BRL")))}:allocated).flatMap(([claimId,amount])=>moneyValue(amount,"BRL")>0?[{claimId,amountBrlCents:moneyValue(amount,"BRL")}]:[]),confirmedExcess:excess,returnsReceiptId:original?.id??null,externalReference:reference.trim()||null};
   };
-  return <FinancialReviewSurface confirmLabel={reverse?"Anular registro":"Confirmar PIX"} title={reverse?"Anular registro de transferência":original?"Registrar devolução real de excesso":`Registrar PIX · ${direction}`} description={reverse?"A anulação reabre a capacidade e não afirma devolução bancária.":"Registre um fato já ocorrido. O Loti não executa PIX nem altera o saldo HubBuy por esta transferência."} url={url} previewOperation={reverse?"receipt.reversal.preview":"receipt.preview"} confirmOperation={reverse?"receipt.reverse":"receipt.record"} identity={value.freight.pkg.id+(original?.id??claim?.id??"")} makeCommand={makeCommand} revisionKey={`${value.freight.pkg.revision}:${latest.id}`} onClose={onClose} onRefresh={onRefresh}>
+  return <FinancialReviewSurface confirmLabel={reverse?"Anular registro":"Confirmar PIX"} title={reverse?"Anular registro de transferência":original?"Registrar devolução real de excesso":`Registrar PIX · ${direction}`} description={reverse?"A anulação reabre a capacidade e não afirma devolução bancária.":"Registre um fato já ocorrido. O Loti não executa PIX nem altera o saldo HubBuy por esta transferência."} url={url} previewOperation={reverse?"receipt.reversal.preview":"receipt.preview"} confirmOperation={reverse?"receipt.reverse":"receipt.record"} identity={value.freight.pkg.id+(original?.id??claim?.id??"")} makeCommand={makeCommand} revisionKey={`${value.freight.pkg.revision}:${latest.id}`} onClose={onClose} onRefresh={onRefresh} onConfirmed={claim && !reverse ? onRecorded : undefined}>
     {!reverse&&<><p><strong>{person(debtor)}</strong> pagou a <strong>{person(creditor)}</strong></p><MoneyField label="BRL efetivamente transferidos" value={amount} onChange={next=>{setAmount(next);setExcess(false);}}/>{!original&&<section><p>Em aberto: <strong>{formatBrlMinor(available)}</strong></p><Button type="button" variant="outline" onClick={()=>{setAmount(inputMoney(available));setExcess(false);if(!single)setAllocated(Object.fromEntries(eligible.map(row=>[row.id,inputMoney(row.outstandingMinor)])));}}>Usar valor em aberto</Button>{single&&observed!==null&&<p>Restante após o PIX: <strong>{formatBrlMinor(Math.max(0,available-observed))}</strong></p>}{!single&&eligible.map(row=><MoneyField key={row.id} label={`${row.component==="fee"?"Taxa":"Obrigação"} · aberto ${formatBrlMinor(row.outstandingMinor)}`} value={allocated[row.id]??"0,00"} onChange={value=>setAllocated(current=>({...current,[row.id]:value}))}/>)}{(!single||(observed??0)>available)&&<label className="financial-check"><input type="checkbox" checked={excess} onChange={event=>setExcess(event.target.checked)}/>Houve excesso real. Registrar o valor não alocado como crédito de quem pagou, a devolver.</label>}</section>}<label>Referência da transferência<input value={reference} maxLength={200} onChange={event=>setReference(event.target.value)}/></label></>}
     <FinancialOccurrence date={date} setDate={setDate} reason={reason} setReason={setReason}/>
   </FinancialReviewSurface>;
@@ -100,42 +108,382 @@ function FreightRefundForm({value,refundId,url,onClose,onRefresh}:{value:Finance
     <FinancialOccurrence date={date} setDate={setDate} reason={reason} setReason={setReason}/>
   </FinancialReviewSurface>;
 }
-function FreightCalculationHistory({freight,url}:{freight:Freight;url:string}){
+function FreightCalculationHistory({ freight, url, view }: { freight: Freight; url: string; view: "history" | "calculation" }){
   const {data}=useWorkspace();
   type Page=Awaited<ReturnType<ReturnType<typeof packageFreightServices>["allocations"]>>;
   const [selection,setSelection]=useState(freight.payment?.id??freight.payments.at(-1)?.id??""),[page,setPage]=useState<Page|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);
   const person=(id:string)=>data.members.find(row=>row.id===id)?.name??"Participante";
   async function load(offset=0){setBusy(true);const response=await costRequest<Page>(`${url}?view=allocations&paymentId=${encodeURIComponent(selection)}&offset=${offset}`,undefined,data.workspaceId);if(response.ok&&response.data){setPage(prior=>offset&&prior?{...response.data!,items:[...prior.items,...response.data!.items]}:response.data!);setError("");}else setError(response.error??"Não foi possível carregar o rateio.");setBusy(false);}
-  return <details><summary>Histórico de financiamento e cálculo por unidade</summary><ol className="financial-history">{freight.payments.map(payment=>{const operation=freight.operations.find(row=>row.id===payment.operationId),reversal=freight.paymentReversals.find(row=>row.paymentId===payment.id);return <li key={payment.id}><strong>{payment.nativeCurrency==="CNY"?formatCnyMinor(payment.nativeMinor):formatBrlMinor(payment.nativeMinor)} · custo original {formatBrlMinor(payment.principalBrlCents+payment.feeBrlCents)}{reversal?" · compensado":" · vigente"}</strong><p>{operation?.reason} · por {operation?person(operation.actorId):"Participante"} · {operation?.occurredAt?new Date(operation.occurredAt).toLocaleString("pt-BR"):"Ocorrência não informada"}</p>{reversal&&<p>Anulação: {freight.operations.find(row=>row.id===reversal.operationId)?.reason}</p>}</li>;})}</ol><div className="financial-form"><label>Pagamento para conferir<select value={selection} onChange={event=>{setSelection(event.target.value);setPage(null);}}>{freight.payments.map((payment,index)=><option key={payment.id} value={payment.id}>Registro {index+1} · {payment.nativeCurrency==="CNY"?formatCnyMinor(payment.nativeMinor):formatBrlMinor(payment.nativeMinor)}</option>)}</select></label><p className="muted">Matriz capturada no pagamento ou na última revisão do acerto. Cada parcela mantém sua fonte, unidade e participante.</p><Button size="sm" variant="outline" disabled={busy||!selection} onClick={()=>void load()}>Conferir cálculo por unidade</Button>{error&&<p role="alert">{error}</p>}{page&&<><ul aria-label="Parcelas capturadas">{page.items.map(row=><li key={row.id}>{page.labels?.[row.costItemId]??"Produto"} · unidade {row.unitIndex+1} · {person(row.personId)} · {row.component==="native"?"Obrigação nativa":row.component==="historical"?"Base histórica":"Taxa"}: {row.component==="native"&&page.nativeCurrency==="CNY"?formatCnyMinor(row.amountMinor):formatBrlMinor(row.amountMinor)}</li>)}</ul>{page.nextOffset!==null&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>void load(page.nextOffset!)}>Carregar mais parcelas</Button>}</>}</div></details>;
+  if (view === "history") return <details><summary>Versões de financiamento</summary><ol className="financial-history">{freight.payments.map(payment=>{const operation=freight.operations.find(row=>row.id===payment.operationId),reversal=freight.paymentReversals.find(row=>row.paymentId===payment.id);return <li key={payment.id}><strong>{payment.nativeCurrency==="CNY"?formatCnyMinor(payment.nativeMinor):formatBrlMinor(payment.nativeMinor)} · custo original {formatBrlMinor(payment.principalBrlCents+payment.feeBrlCents)}{reversal?" · compensado":" · vigente"}</strong><p>{operation?.reason} · por {operation?person(operation.actorId):"Participante"} · {operation?.occurredAt?new Date(operation.occurredAt).toLocaleString("pt-BR"):"Ocorrência não informada"}</p>{reversal&&<p>Anulação: {freight.operations.find(row=>row.id===reversal.operationId)?.reason}</p>}</li>;})}</ol></details>;
+  return <div className="financial-form"><label>Pagamento para conferir<select disabled={busy} value={selection} onChange={event=>{setSelection(event.target.value);setPage(null);}}>{freight.payments.map((payment,index)=><option key={payment.id} value={payment.id}>Registro {index+1} · {payment.nativeCurrency==="CNY"?formatCnyMinor(payment.nativeMinor):formatBrlMinor(payment.nativeMinor)}</option>)}</select></label><p className="muted">Matriz capturada no pagamento ou na última revisão do acerto. Cada parcela mantém sua fonte, unidade e participante.</p><Button size="sm" variant="outline" disabled={busy||!selection} aria-busy={busy} onClick={()=>void load()}><PendingLabel pending={busy} label="Carregando parcelas…">Conferir cálculo por unidade</PendingLabel></Button>{error&&<p role="alert">{error}</p>}{page&&<><ul aria-label="Parcelas capturadas">{page.items.map(row=><li key={row.id}>{page.labels?.[row.costItemId]??"Produto"} · unidade {row.unitIndex+1} · {person(row.personId)} · {row.component==="native"?"Obrigação nativa":row.component==="historical"?"Base histórica":"Taxa"}: {row.component==="native"&&page.nativeCurrency==="CNY"?formatCnyMinor(row.amountMinor):formatBrlMinor(row.amountMinor)}</li>)}</ul>{page.nextOffset!==null&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>void load(page.nextOffset!)}>Carregar mais parcelas</Button>}</>}</div>;
 }
-export function FreightFinancePanel({packageId,revision,onRefresh}:{packageId:string;revision:number;onRefresh:()=>Promise<void>}){
-  const {data}=useWorkspace();const [value,setValue]=useState<Finance|null>(null),[topups,setTopups]=useState<Topups|null>(null),[error,setError]=useState(""),[action,setAction]=useState<"freight"|"issue"|"reverse"|null>(null),[receipt,setReceipt]=useState<{claim?:Claim;original?:Receipt;reverse?:boolean}|null>(null);
-  const url=`/api/logistics/packages/${packageId}/finance`;
-  const [refundAction,setRefundAction]=useState<{refundId?:string}|null>(null);
-  const load=useCallback(async()=>{const response=await costRequest<Finance>(url,undefined,data.workspaceId);if(response.ok&&response.data){setValue(response.data);setError("");const accountId=response.data.freight.pkg.accountId;if(accountId){const history=await costRequest<Topups>(`/api/hubbuy/accounts/${accountId}/topups`,undefined,data.workspaceId);if(history.ok&&history.data)setTopups(history.data);}}else setError(response.error??"Não foi possível carregar o financeiro do frete.");},[url,data.workspaceId]);
-  useEffect(()=>{const timer=setTimeout(()=>void load(),0);return()=>clearTimeout(timer);},[load,revision]);
+type Consultation = "funding" | "settlement" | "calculation" | "history";
+type ReceiptAction = { claim?: Claim; original?: Receipt; reverse?: boolean };
+
+function FinanceMenu({ label, children }: { label: string; children: ReactNode }) {
+  return <Menu.Root>
+    <Menu.Trigger asChild><Button type="button" variant="ghost" size="icon" aria-label={label}><Ellipsis size={18} /></Button></Menu.Trigger>
+    <Menu.Portal><Menu.Content align="end" sideOffset={6} className="package-finance-menu">{children}</Menu.Content></Menu.Portal>
+  </Menu.Root>;
+}
+
+function Participant({ id, name }: { id: string; name: string }) {
+  return <span className="package-person">
+    <span className="package-person-avatar" data-tone={favoriteAvatarTone(id)}><Avatar name={name} /></span>
+    <strong>{name}</strong>
+  </span>;
+}
+
+function FundingDistribution({ people, person, format, net }: {
+  people: readonly { personId: string; nativeMinor: number }[];
+  person: (id: string) => string;
+  format: (minor: number) => string;
+  net: boolean;
+}) {
+  const bar = useRef<HTMLDivElement>(null);
+  const previous = useRef<Map<string, { start: number; size: number }> | null>(null);
+  const signature = people.map(row => `${row.personId}:${row.nativeMinor}`).join("|");
+
+  useLayoutEffect(() => {
+    const element = bar.current;
+    if (!element) return;
+    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const row = element.getBoundingClientRect();
+    if (!row.width) return;
+    const segments = Array.from(element.querySelectorAll<HTMLElement>("[data-funder]"));
+    const next = new Map(segments.map(segment => {
+      const box = segment.getBoundingClientRect();
+      return [segment.dataset.funder!, { start: (box.left - row.left) / row.width, size: box.width / row.width }];
+    }));
+    const current = previous.current;
+    previous.current = next;
+    if (!current || preference.matches) return;
+    const animations = segments.flatMap(segment => {
+      const id = segment.dataset.funder!;
+      const target = next.get(id)!;
+      const origin = current.get(id) ?? { start: target.start, size: 0 };
+      if (!target.size || (origin.start === target.start && origin.size === target.size)) return [];
+      return [segment.animate([
+        { transform: `translateX(${(origin.start - target.start) * row.width}px) scaleX(${origin.size / target.size})` },
+        { transform: "translateX(0) scaleX(1)" },
+      ], { duration: 360, easing: "cubic-bezier(.2,.7,.2,1)" })];
+    });
+    const cancel = () => animations.forEach(animation => animation.cancel());
+    preference.addEventListener("change", cancel);
+    return () => {
+      cancel();
+      preference.removeEventListener("change", cancel);
+    };
+  }, [signature]);
+
+  return <div ref={bar} className="package-funding-bar" role="img"
+    aria-label={`Distribuição ${net ? "líquida " : ""}do principal: ${people.map(row => `${person(row.personId)} ${format(row.nativeMinor)}`).join("; ")}`}>
+    {people.map(row => <span key={row.personId} data-funder={row.personId} data-tone={favoriteAvatarTone(row.personId)}
+      style={{ flexGrow: row.nativeMinor, flexBasis: 0 }} />)}
+  </div>;
+}
+
+export function FreightFinancePanel({ packageId, revision, onRefresh, packageHistory }: {
+  packageId: string;
+  revision: number;
+  onRefresh: () => Promise<void>;
+  packageHistory: ReactNode;
+}) {
+  const {data} = useWorkspace();
+  const [value, setValue] = useState<Finance | null>(null);
+  const [topups, setTopups] = useState<Topups | null>(null);
+  const [error, setError] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const [action, setAction] = useState<"freight" | "issue" | "reverse" | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptAction | null>(null);
+  const [refundAction, setRefundAction] = useState<{ refundId?: string } | null>(null);
+  const [consultation, setConsultation] = useState<Consultation | null>(null);
+  const [receiptFeedback, setReceiptFeedback] = useState(0);
+  const settlementEntry = useRef<HTMLButtonElement>(null);
+  const receiptTrigger = useRef<HTMLElement | null>(null);
+  const receiptSucceeded = useRef(false);
+  const pendingList = useRef<HTMLUListElement>(null);
+  const priorPending = useRef<Map<string, number> | null>(null);
+  const pendingSignature = value?.settlement?.claims.filter(row => row.current && row.outstandingMinor > 0)
+    .slice(0, 2).map(row => row.id).join("|") ?? "";
+  const consultationTrigger = useRef<HTMLElement | null>(null);
+  const latestRequest = useRef(0);
   const initialAnchor = useRef(false);
-  useEffect(()=>{
-    if(!value||initialAnchor.current)return;
-    initialAnchor.current=true;
-    const hash=window.location.hash.slice(1);
-    if(hash.startsWith("cobranca-")||hash==="acerto-frete"||hash==="pagamento-hubbuy")document.getElementById(hash)?.scrollIntoView();
-  },[value]);
-  const refresh=async()=>{await onRefresh();await load();
-    if(receipt?.claim) requestAnimationFrame(()=>document.getElementById(`cobranca-${receipt.claim!.id}`)?.focus());};
-  const person=(id:string)=>data.members.find(row=>row.id===id)?.name??"Participante";
-  if(error)return <section className="financial-section"><h2>Financiamento do frete</h2><p role="alert" className="error">{error}</p><Button variant="outline" onClick={()=>void load()}>Tentar novamente</Button></section>;
-  if(!value)return <section id="pagamento-hubbuy" className="financial-section" role="status">Carregando pagamento à HubBuy…</section>;
-  const {freight,settlement}=value,payment=freight.payment,claims=settlement?.claims.filter(row=>row.current)??[],mutable=freight.pkg.reviewState==="confirmed"&&!freight.pkg.financialClosedAt&&freight.pkg.stage==="preparing",canIssue=!!freight.pkg.contentClosedAt&&(!!payment||!!settlement?.latest);
-  const ownPosition=settlement?.latest?.centralizerId===data.currentUser.id ? settlement.calculation.find(row=>row.personId===data.currentUser.id) : undefined;
-  const accountReady=freight.account?.reconciled&&freight.account.account.status==="active";
-  return <section id="pagamento-hubbuy" tabIndex={-1} className="financial-section" aria-labelledby="freight-finance-title"><header><h2 id="freight-finance-title">Pagamento à HubBuy</h2>{mutable&&accountReady&&!payment&&<Button id="freight-record" onClick={()=>setAction("freight")}>{freight.pkg.freightPaidAt?"Vincular pagamento anterior":"Registrar pagamento à HubBuy"}</Button>}</header>
-    {payment?<><p>Pagamento confirmado em {payment.nativeCurrency==="CNY"?formatCnyMinor(payment.nativeMinor):formatBrlMinor(payment.nativeMinor)}. Custo histórico: <strong>{formatBrlMinor(freight.sources.reduce((sum,row)=>sum+row.principalBrlCents+row.feeBrlCents,0))}</strong>, incluindo taxa de {formatBrlMinor(payment.feeBrlCents)}.</p><details><summary>Quem financiou</summary>{freight.sources.map(source=><p key={source.id}>{person(source.personId)} · {source.kind==="balance"?"Saldo próprio":source.kind==="topup_fee"?"Taxa de recarga":source.kind==="pix"?"PIX externo":"Cartão externo"} · {source.kind==="topup_fee"?formatBrlMinor(source.feeBrlCents):payment.nativeCurrency==="CNY"?formatCnyMinor(source.nativeMinor):formatBrlMinor(source.nativeMinor)}{source.principalBrlCents>0?` · base ${formatBrlMinor(source.principalBrlCents)}`:""}</p>)}</details>{mutable&&accountReady&&<details><summary>Corrigir registro do frete</summary><div className="financial-actions"><Button variant="outline" size="sm" onClick={()=>setAction("freight")}>Corrigir financiamento</Button><Button variant="ghost" size="sm" onClick={()=>setAction("reverse")}>Anular erro de registro do frete</Button></div></details>}</>:<p className="muted">{freight.pkg.freightPaidAt?"Confira o extrato e vincule o débito existente para evitar uma nova baixa.":accountReady?"Aguardando o registro do pagamento observado.":"Associe uma conta HubBuy conciliada ao pacote para registrar o pagamento."}</p>}
-    {freight.payments.length>0&&<FreightCalculationHistory key={`${freight.pkg.revision}:${payment?.id}`} freight={freight} url={url}/>}
-    {!freight.pkg.contentClosedAt&&payment&&<p>Rateio provisório enquanto o conteúdo estiver aberto.</p>}
-    {payment&&!freight.pkg.financialClosedAt&&<Button variant="outline" size="sm" onClick={()=>setRefundAction({})}>Registrar devolução recebida do frete</Button>}
-    {freight.refunds.length>0&&<details><summary>Devoluções reais do frete</summary><ol className="financial-history">{freight.refunds.map(row=>{const operation=freight.operations.find(op=>op.id===row.operationId),reversed=freight.refundReversals.some(reverse=>reverse.refundId===row.id);return <li key={row.id}><strong>{payment?.nativeCurrency==="BRL"?formatBrlMinor(row.nativeMinor):formatCnyMinor(row.nativeMinor)} · {row.destination==="wallet"?"Recebidos na carteira":"Recebidos fora da carteira"}{reversed?" · registro anulado":""}</strong><p>Redução de custo histórico: {formatBrlMinor(row.historicalBrlCents)} · {operation?.reason}</p>{operation?.occurredAt&&<p>Ocorrência {new Date(operation.occurredAt).toLocaleString("pt-BR")} · registro {new Date(operation.recordedAt).toLocaleString("pt-BR")} · por {person(operation.actorId)}</p>}{!reversed&&!freight.pkg.financialClosedAt&&<Button variant="ghost" size="sm" onClick={()=>setRefundAction({refundId:row.id})}>Anular erro de recebimento</Button>}</li>;})}</ol></details>}
-    {settlement&&<section id="acerto-frete" tabIndex={-1} className="financial-section" aria-labelledby="freight-settlement-title"><header><h3 id="freight-settlement-title">Acerto do frete</h3><Button id="settlement-review" variant={settlement.latest?"outline":"default"} disabled={!canIssue} onClick={()=>setAction("issue")}>{settlement.latest?"Revisar / converter acerto":"Conferir acerto"}</Button></header><p className="muted">Frete e taxa são distribuídos por unidade física e pelos pesos preservados do item. O acerto convertido pode diferir do custo histórico BRL.</p>{!canIssue&&<p>{!freight.pkg.contentClosedAt?<><a href="#orders-package-content-title">Feche o conteúdo</a> para emitir o acerto.{!payment&&" Registre também o pagamento à HubBuy."}</>:<><a href="#pagamento-hubbuy">Registre o pagamento à HubBuy</a> para emitir o acerto.</>}</p>}{settlement.needsReview&&<p role="status">Revisão pendente: conteúdo, pagamento ou recibos anteriores mudaram. Novas baixas estão bloqueadas.</p>}{settlement.latest&&<p>Versão {settlement.latest.sequence} · {settlement.latest.policy==="direct"?"Obrigações diretas":`Centralizador: ${person(settlement.latest.centralizerId!)}`} · {settlement.latest.fromCnyMinor?`${formatCnyMinor(settlement.latest.fromCnyMinor)} → ${formatBrlMinor(settlement.latest.toBrlCents!)} (${settlement.latest.pairReason})`:payment?.nativeCurrency==="BRL"?"Principal nativo BRL":"Escolha uma referência de câmbio em Revisar / converter acerto para liberar o registro de PIX"}</p>}
+  const url = `/api/logistics/packages/${packageId}/finance`;
+
+  const load = useCallback(async () => {
+    const request = ++latestRequest.current;
+    setRefreshing(true);
+    const response = await costRequest<Finance>(url, undefined, data.workspaceId);
+    if (request !== latestRequest.current) return;
+    setRefreshing(false);
+    if (!response.ok || !response.data) {
+      setError(response.error ?? "Não foi possível carregar o financeiro do frete.");
+      return;
+    }
+    setValue(response.data);
+    setError("");
+    const accountId = response.data.freight.pkg.accountId;
+    if (!accountId) {
+      setTopups(null);
+      return;
+    }
+    const history = await costRequest<Topups>(`/api/hubbuy/accounts/${accountId}/topups`, undefined, data.workspaceId);
+    if (request === latestRequest.current) setTopups(history.ok && history.data ? history.data : null);
+  }, [url, data.workspaceId]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => void load(), 0);
+    return () => {
+      clearTimeout(timer);
+      latestRequest.current += 1;
+    };
+  }, [load, revision]);
+
+  function openConsultation(next: Consultation) {
+    consultationTrigger.current = document.activeElement as HTMLElement;
+    setConsultation(next);
+  }
+
+  useEffect(() => {
+    if (!value) return;
+    function followAnchor() {
+      const hash = window.location.hash.slice(1);
+      if (hash.startsWith("cobranca-") && !document.getElementById(hash)) setConsultation("settlement");
+      if (hash === "historico-acertos") setConsultation("history");
+      if (hash.startsWith("cobranca-") || hash === "acerto-frete" || hash === "pagamento-hubbuy") {
+        (document.getElementById(hash) ?? document.getElementById("acerto-frete"))?.scrollIntoView();
+      }
+    }
+    if (!initialAnchor.current) {
+      initialAnchor.current = true;
+      followAnchor();
+    }
+    window.addEventListener("hashchange", followAnchor);
+    return () => window.removeEventListener("hashchange", followAnchor);
+  }, [value]);
+
+  useLayoutEffect(() => {
+    const rows = Array.from(pendingList.current?.querySelectorAll("li") ?? []);
+    const offsets = new Map(rows.map(row => [row.id, row.offsetTop]));
+    const before = priorPending.current;
+    priorPending.current = offsets;
+    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (!before || preference.matches) return;
+    const animations = rows.flatMap(row => {
+      const offset = before.get(row.id);
+      if (offset === undefined) return [row.animate([{ opacity: .55 }, { opacity: 1 }], { duration: 200 })];
+      const movement = offset - row.offsetTop;
+      return movement ? [row.animate([{ transform: `translateY(${movement}px)` }, { transform: "translateY(0)" }],
+        { duration: 220, easing: "ease-out" })] : [];
+    });
+    const cancel = () => animations.forEach(animation => animation.cancel());
+    preference.addEventListener("change", cancel);
+    return () => { cancel(); preference.removeEventListener("change", cancel); };
+  }, [pendingSignature]);
+
+  function openReceipt(next: ReceiptAction) {
+    receiptTrigger.current = consultation ? consultationTrigger.current : document.activeElement as HTMLElement;
+    receiptSucceeded.current = false;
+    setReceiptFeedback(0);
+    setConsultation(null);
+    setReceipt(next);
+  }
+
+  function openRefund(refundId?: string) {
+    setConsultation(null);
+    setRefundAction({ refundId });
+  }
+
+  function showReceiptSuccess() {
+    receiptSucceeded.current = true;
+    setReceiptFeedback(current => current + 1);
+  }
+
+  function closeReceipt() {
+    setReceipt(null);
+    const preferred = receiptTrigger.current;
+    requestAnimationFrame(() => {
+      const target = preferred?.isConnected && !receiptSucceeded.current ? preferred : settlementEntry.current;
+      target?.focus({ preventScroll: true });
+    });
+  }
+
+  const refresh = async () => {
+    await Promise.all([onRefresh(), load()]);
+  };
+  const person = (id: string) => data.members.find(row => row.id === id)?.name ?? "Participante";
+
+  if (!value) return <>
+    <section className="package-finance" aria-labelledby="package-finance-title">
+      <h2 id="package-finance-title">Gestão financeira</h2>
+      {error ? <div role="alert">
+        <p>{error}</p>
+        <Button variant="outline" disabled={refreshing} onClick={() => void load()}>Tentar novamente</Button>
+      </div> : <>
+        <LoadingStatus className="sr-only">Carregando a gestão financeira…</LoadingStatus>
+        <div className="package-finance-grid" aria-busy="true">
+          {["Financiamento do frete", "Acerto do frete"].map(title => <div key={title} className="package-finance-card">
+            <h3>{title}</h3><Skeleton className="package-finance-skeleton-amount" /><Skeleton className="package-finance-skeleton-body" />
+          </div>)}
+        </div>
+      </>}
+    </section>
+    <PackageConsultations history={packageHistory} />
+  </>;
+
+  const {freight, settlement} = value;
+  const payment = freight.payment;
+  const claims = settlement?.claims.filter(row => row.current) ?? [];
+  const pending = claims.filter(row => row.outstandingMinor > 0);
+  const completed = claims.filter(row => row.outstandingMinor === 0);
+  const orderedClaims = [...pending, ...completed];
+  const outstanding = (["BRL", "CNY"] as const).map(currency => ({
+    currency,
+    total: pending.filter(row => row.currency === currency).reduce((sum, row) => sum + row.outstandingMinor, 0),
+    format: currency === "BRL" ? formatBrlMinor : formatCnyMinor,
+  })).filter(row => claims.some(claim => claim.currency === row.currency));
+  const mutable = freight.pkg.reviewState === "confirmed" && !freight.pkg.financialClosedAt && freight.pkg.stage === "preparing";
+  const canIssue = !!freight.pkg.contentClosedAt && (!!payment || !!settlement?.latest);
+  const accountReady = freight.account?.reconciled && freight.account.account.status === "active";
+  const ownPosition = settlement?.latest?.centralizerId === data.currentUser.id
+    ? settlement.calculation.find(row => row.personId === data.currentUser.id)
+    : undefined;
+  const nativeFormat = payment?.nativeCurrency === "CNY" ? formatCnyMinor : formatBrlMinor;
+  const funding = summarizeFreightFunding(freight.sources);
+  const historyCost = freight.sources.reduce((sum, row) => sum + row.principalBrlCents + row.feeBrlCents, 0);
+  const hasRefund = freight.activeRefundIds.length > 0;
+  const noPayment = freight.pkg.freightPaidAt
+    ? "Confira o extrato e vincule o débito existente."
+    : accountReady ? "Aguardando o registro do pagamento." : "Associe uma conta HubBuy conciliada para registrar o pagamento.";
+  const historyTitle = {
+    funding: "Detalhes do financiamento",
+    settlement: "Acertos do frete",
+    calculation: "Memória de cálculo",
+    history: "Histórico do pacote",
+  };
+  const fundingRecords = payment && <ul className="financial-history">
+    {freight.sources.map(source => <li key={source.id}>
+      <strong>{person(source.personId)}</strong>
+      <p>{source.kind === "balance" ? "Saldo próprio" : source.kind === "topup_fee" ? "Taxa de recarga" : source.kind === "pix" ? "PIX externo" : "Cartão externo"}</p>
+      {source.kind !== "topup_fee" && <p>Principal na moeda do frete {nativeFormat(source.nativeMinor)}</p>}
+      <p>Base histórica {formatBrlMinor(source.principalBrlCents)} · taxa {formatBrlMinor(source.feeBrlCents)}</p>
+    </li>)}
+  </ul>;
+
+  return <>
+    <section className="package-finance" aria-labelledby="package-finance-title">
+      <h2 id="package-finance-title">Gestão financeira</h2>
+      <p className="package-section-description">Financiamento e acertos entre participantes.</p>
+      {error && <div className="package-finance-error" role="alert">
+        <p>{error}</p><Button variant="outline" disabled={refreshing} onClick={() => void load()}>Tentar novamente</Button>
+      </div>}
+      <div className="package-finance-grid">
+        <section id="pagamento-hubbuy" tabIndex={-1} className="package-finance-card" aria-labelledby="freight-finance-title">
+          <header>
+            <h3 id="freight-finance-title"><Wallet size={16} aria-hidden="true" /> Financiamento do frete</h3>
+            {payment && !freight.pkg.financialClosedAt && <FinanceMenu label="Ações do financiamento">
+              {mutable && accountReady && <>
+                <Menu.Item disabled={!!error} onSelect={() => setAction("freight")}>Corrigir financiamento</Menu.Item>
+                <Menu.Item disabled={!!error} onSelect={() => setAction("reverse")}>Anular erro de registro do frete</Menu.Item>
+              </>}
+              <Menu.Item disabled={!!error} onSelect={() => openRefund()}>Registrar devolução recebida do frete</Menu.Item>
+            </FinanceMenu>}
+          </header>
+          <div className="package-finance-value">
+            <p>{payment ? "Pagamento registrado" : "Sem pagamento registrado"}</p>
+            {payment && <>
+              <strong><AnimatedPackageAmount minor={payment.nativeMinor} format={nativeFormat} currency={payment.nativeCurrency} /></strong>
+              <small>{hasRefund ? "Custo histórico após devoluções" : "Custo histórico"} · <AnimatedPackageAmount minor={historyCost} format={formatBrlMinor} /></small>
+            </>}
+          </div>
+          {payment ? <div className="package-finance-body">
+            <div className="package-finance-list-heading"><strong>Quem financiou o principal</strong><small>{funding.people.length} {funding.people.length === 1 ? "participante" : "participantes"}</small></div>
+            {funding.distributionTotal > 0 && <FundingDistribution people={funding.people} person={person} format={nativeFormat} net={hasRefund} />}
+            {funding.people.length ? <ul className="package-finance-people">
+              {funding.people.slice(0, 4).map(row => <li key={row.personId}>
+                <Participant id={row.personId} name={person(row.personId)} />
+                <strong>{nativeFormat(row.nativeMinor)}</strong>
+              </li>)}
+            </ul> : <p className="package-section-description">Sem principal vigente para distribuir.</p>}
+            {!freight.pkg.contentClosedAt && <small>Rateio provisório enquanto o conteúdo estiver aberto.</small>}
+          </div> : <p className="package-section-description">{noPayment}</p>}
+          <footer>
+            {payment ? <>
+              <small>Taxa registrada · {formatBrlMinor(payment.feeBrlCents)}</small>
+              <button type="button" className="package-finance-link" aria-haspopup="dialog" onClick={() => openConsultation("funding")}>
+                {funding.people.length > 4 ? `Ver todos os ${funding.people.length} participantes` : "Ver detalhes"}
+              </button>
+            </> : mutable && accountReady && <Button id="freight-record" disabled={!!error} onClick={() => setAction("freight")}>
+              {freight.pkg.freightPaidAt ? "Vincular pagamento anterior" : "Registrar pagamento à HubBuy"}
+            </Button>}
+          </footer>
+        </section>
+
+        <section id="acerto-frete" tabIndex={-1} className="package-finance-card" aria-labelledby="freight-settlement-title">
+          <header>
+            <h3 id="freight-settlement-title"><ArrowLeftRight size={16} aria-hidden="true" /> Acerto do frete</h3>
+            {settlement?.latest && <FinanceMenu label="Ações do acerto">
+              <Menu.Item id="settlement-review" disabled={!canIssue || !!error} onSelect={() => setAction("issue")}>Revisar / converter acerto</Menu.Item>
+            </FinanceMenu>}
+          </header>
+          <div className="package-finance-value">
+            {settlement?.latest ? <>
+              <p>Total em aberto</p>
+              {outstanding.length > 0 && <strong>{outstanding.map(row => <AnimatedPackageAmount key={row.currency}
+                currency={row.currency} minor={row.total} format={row.format} />)}</strong>}
+              <small>{pending.length ? `${pending.length} ${pending.length === 1 ? "pendência" : "pendências"} de pagamento` : "Sem saldo em aberto"}</small>
+            </> : <p>{settlement ? "Acerto ainda não registrado" : "Acerto indisponível neste pacote"}</p>}
+          </div>
+          <div className="package-finance-body">
+            {settlement?.needsReview && <p role="status">Revisão pendente. Novas baixas estão bloqueadas.</p>}
+            {!canIssue && settlement && <p className="package-section-description">
+              {!freight.pkg.contentClosedAt && <><a href="#orders-package-content-title">Feche o conteúdo</a> para emitir o acerto. </>}
+              {!payment && <a href="#pagamento-hubbuy">Registre o pagamento à HubBuy.</a>}
+            </p>}
+            {!!pending.length && <ul ref={pendingList} className="package-transfer-list">
+              {pending.slice(0, 2).map(claim => <li id={`cobranca-${claim.id}`} key={claim.id} tabIndex={-1}>
+                <Participant id={claim.debtorId} name={person(claim.debtorId)} />
+                <strong className="package-transfer-amount">{signedMoney(claim.outstandingMinor, claim.currency)}</strong>
+                <small>Deve pagar a {person(claim.creditorId)}{claim.outstandingMinor < claim.amountMinor ? " · parcial" : ""}</small>
+                {claim.currency === "BRL" && <Button size="sm" variant="outline"
+                  disabled={!!error || settlement!.needsReview || (!settlement!.latest?.fromCnyMinor && freight.payments.find(row => row.id === settlement!.latest?.paymentId)?.nativeCurrency === "CNY")}
+                  onClick={() => openReceipt({claim})}>Registrar transferência</Button>}
+              </li>)}
+            </ul>}
+            <div role="status" className="package-receipt-status">
+              {receiptFeedback > 0 && <span key={receiptFeedback}>Transferência registrada.</span>}
+            </div>
+          </div>
+          <footer>
+            {settlement?.latest ? <>
+              <small>{completed.length ? `${completed.length} ${completed.length === 1 ? "acerto concluído" : "acertos concluídos"}` : `Versão ${settlement.latest.sequence}`}</small>
+              <button type="button" ref={settlementEntry} className="package-finance-link" aria-haspopup="dialog" onClick={() => openConsultation("settlement")}>Ver todos</button>
+            </> : settlement && <Button id="settlement-review" size="sm" disabled={!canIssue || !!error} onClick={() => setAction("issue")}>Conferir acerto</Button>}
+          </footer>
+        </section>
+      </div>
+    </section>
+
+    <PackageConsultations onHistory={() => openConsultation("history")}
+      onCalculation={() => openConsultation("calculation")} />
+
+    <PackageSurface sheet open={!!consultation} title={consultation ? historyTitle[consultation] : "Consulta"}
+      onOpenChange={open => { if (!open) setConsultation(null); }} className="financial-sheet package-finance-consultation" returnFocusTo={consultationTrigger}>
+      {consultation === "funding" && payment && <>
+        <h3>Participantes</h3>
+        <ul className="package-finance-people">{funding.people.map(row => <li key={row.personId}>
+          <Participant id={row.personId} name={person(row.personId)} /><strong>{nativeFormat(row.nativeMinor)}</strong>
+        </li>)}</ul>
+        <h3>Fontes vigentes do financiamento</h3>
+        {fundingRecords}
+        <p>Pagamento registrado em {formatRecordedAt(freight.operations.find(row => row.id === payment.operationId)?.recordedAt)}.</p>
+      </>}
+      {consultation === "settlement" && settlement && <div className="financial-section">
+        <p>Frete e taxa são distribuídos por unidade física e pelos pesos preservados do item. O acerto convertido pode diferir do custo histórico em BRL.</p>
+        {settlement.latest && <p>Versão {settlement.latest.sequence} · {settlement.latest.policy === "direct" ? "Obrigações diretas" : `Centralizador: ${person(settlement.latest.centralizerId!)}`}</p>}
+        {settlement.latest?.fromCnyMinor && <p>Conversão capturada de {formatCnyMinor(settlement.latest.fromCnyMinor)} para {formatBrlMinor(settlement.latest.toBrlCents!)} · {settlement.latest.pairReason}</p>}
+        {settlement.latest && !settlement.latest.fromCnyMinor && payment?.nativeCurrency === "CNY" && <p>Escolha uma referência de câmbio em Revisar / converter acerto para liberar o registro de PIX.</p>}
       {settlement.latest&&<p>{(["BRL","CNY"] as const).flatMap(currency=>{
         const personal=claims.filter(row=>row.currency===currency&&row.outstandingMinor>0);
         const pays=personal.filter(row=>row.debtorId===data.currentUser.id).reduce((total,row)=>total+row.outstandingMinor,0);
@@ -143,14 +491,15 @@ export function FreightFinancePanel({packageId,revision,onRefresh}:{packageId:st
         return [pays>0?`Você paga ${signedMoney(pays,currency)}`:null,receives>0?`Você recebe ${signedMoney(receives,currency)}`:null].filter(Boolean);
       }).join(" · ")||"Sem acerto em aberto para você"}</p>}
       {ownPosition&&<p className="muted">Sua posição antes dos repasses: {signedMoney(ownPosition.obligationNativeMinor-ownPosition.ownFundingNativeMinor,payment?.nativeCurrency??"CNY")} de principal na moeda do frete e {signedMoney(ownPosition.netFeeBrlCents,"BRL")} de taxa líquida.</p>}
-      <ul className="financial-claims">{claims.map(claim=>{
+
+      <ul className="financial-claims">{orderedClaims.map(claim=>{
         const latest=settlement.latest!;
         const amount=(minor:number)=>signedMoney(minor,claim.currency);
         const participant=latest.policy==="centralized"?settlement.calculation.find(row=>row.personId===(claim.debtorId===latest.centralizerId?claim.creditorId:claim.debtorId)):undefined;
         const source=topups?.items.find(row=>row.id===latest.pairTopupId);
-        return <li key={claim.id} id={`cobranca-${claim.id}`} tabIndex={-1}>
+        return <li key={claim.id} id={`detalhe-cobranca-${claim.id}`} tabIndex={-1}>
           <div className="financial-claim-body">
-            <strong>{person(claim.debtorId)} → {person(claim.creditorId)}</strong>
+            <strong>{person(claim.debtorId)} deve pagar a {person(claim.creditorId)}</strong>
             <small>{claim.outstandingMinor===0?"Acertado":claim.outstandingMinor<claim.amountMinor?"Parcialmente acertado":"Em aberto"}</small>
             <dl className="financial-claim-amounts">
               <div><dt>Emitido</dt><dd>{amount(claim.amountMinor)}</dd></div>
@@ -167,22 +516,38 @@ export function FreightFinancePanel({packageId,revision,onRefresh}:{packageId:st
                 const occurred=settlement.operations.find(op=>op.id===row.operationId)?.occurredAt;
                 return <li key={row.id}>{formatBrlMinor(row.appliedBrlCents)} aplicados{occurred?` · ${new Date(occurred).toLocaleString("pt-BR")}`:""}{row.reversed?" · anulado":""}{row.externalReference?` · ${row.externalReference}`:""}</li>;
               })}</ul>}
-              {claim.component==="correction"&&settlement.priorReceiptIds.length>0&&<p><a href="#historico-acertos" onClick={()=>{const history=document.querySelector<HTMLDetailsElement>("#historico-acertos");if(history)history.open=true;}}>Ver recibos considerados na revisão</a></p>}
+              {claim.component==="correction"&&settlement.priorReceiptIds.length>0&&<p><a href="#historico-acertos" onClick={event=>{event.preventDefault();setConsultation("history");}}>Ver recibos considerados na revisão</a></p>}
             </details>
           </div>
-          {claim.currency==="BRL"&&claim.outstandingMinor>0&&<Button size="sm" variant="outline" disabled={settlement.needsReview||(!latest.fromCnyMinor&&(freight.payments.find(row=>row.id===latest.paymentId)?.nativeCurrency==="CNY"))} onClick={()=>setReceipt({claim})}>Registrar PIX</Button>}
+          {claim.currency==="BRL"&&claim.outstandingMinor>0&&<Button size="sm" variant="outline" disabled={!!error || settlement.needsReview||(!latest.fromCnyMinor&&(freight.payments.find(row=>row.id===latest.paymentId)?.nativeCurrency==="CNY"))} onClick={()=>openReceipt({claim})}>Registrar PIX</Button>}
         </li>;
       })}</ul>
-      {settlement.latest&&!claims.length&&<p>Nenhuma obrigação em aberto nesta versão.</p>}
-      <details id="historico-acertos"><summary>Histórico de acertos e transferências</summary><ol className="financial-history">{settlement.versions.map(version=><li key={version.id}><strong>Versão {version.sequence}{version.id===settlement.latest?.id?" · vigente":" · substituída"}</strong><p>{settlement.operations.find(op=>op.id===version.operationId)?.reason}</p>
+
+        {!claims.length && <p>Nenhuma obrigação nesta versão.</p>}
+    {topups?.nextAfterSequence!==null&&topups?.nextAfterSequence!==undefined&&<Button variant="ghost" size="sm" onClick={async()=>{const response=await costRequest<Topups>(`/api/hubbuy/accounts/${freight.pkg.accountId}/topups?afterSequence=${topups.nextAfterSequence}`,undefined,data.workspaceId);if(response.ok&&response.data)setTopups({...response.data,items:[...topups.items,...response.data.items]});}}>Carregar mais recargas de referência</Button>}
+
+      </div>}
+      {consultation === "calculation" && (freight.payments.length
+        ? <FreightCalculationHistory freight={freight} url={url} view="calculation" />
+        : <p>O cálculo por unidade fica disponível após o registro do financiamento.</p>)}
+      {consultation === "history" && <div className="package-history-groups">
+        <details open><summary>Movimentações e manifestos</summary>{packageHistory}</details>
+        {freight.payments.length > 0 && <FreightCalculationHistory freight={freight} url={url} view="history" />}
+    {freight.refunds.length>0&&<details><summary>Devoluções reais do frete</summary><ol className="financial-history">{freight.refunds.map(row=>{const operation=freight.operations.find(op=>op.id===row.operationId),reversed=freight.refundReversals.some(reverse=>reverse.refundId===row.id);return <li key={row.id}><strong>{freight.payments.find(payment => payment.id === row.paymentId)?.nativeCurrency==="BRL"?formatBrlMinor(row.nativeMinor):formatCnyMinor(row.nativeMinor)} · {row.destination==="wallet"?"Recebidos na carteira":"Recebidos fora da carteira"}{reversed?" · registro anulado":""}</strong><p>Redução de custo histórico: {formatBrlMinor(row.historicalBrlCents)} · {operation?.reason}</p>{operation?.occurredAt&&<p>Ocorrência {new Date(operation.occurredAt).toLocaleString("pt-BR")} · registro {new Date(operation.recordedAt).toLocaleString("pt-BR")} · por {person(operation.actorId)}</p>}{!reversed&&!freight.pkg.financialClosedAt&&<Button variant="ghost" size="sm" disabled={!!error} onClick={()=>openRefund(row.id)}>Anular erro de recebimento</Button>}</li>;})}</ol></details>}
+
+        {settlement && <details id="historico-acertos"><summary>Histórico de acertos e transferências</summary><ol className="financial-history">{settlement.versions.map(version=><li key={version.id}><strong>Versão {version.sequence}{version.id===settlement.latest?.id?" · vigente":" · substituída"}</strong><p>{settlement.operations.find(op=>op.id===version.operationId)?.reason}</p>
       {version.fromCnyMinor&&version.toBrlCents&&<p>{formatCnyMinor(version.fromCnyMinor)} → {formatBrlMinor(version.toBrlCents)} · {version.pairReason}</p>}
       <details><summary>Obrigações e recibos da versão</summary><ul>{settlement.claims.filter(claim=>claim.versionId===version.id).map(claim=><li key={claim.id}>
-        <p>{person(claim.debtorId)} → {person(claim.creditorId)} · emitido {signedMoney(claim.amountMinor,claim.currency)}</p>
+        <p>{person(claim.debtorId)} deve pagar a {person(claim.creditorId)} · emitido {signedMoney(claim.amountMinor,claim.currency)}</p>
         {claim.receipts.length>0&&<ul>{claim.receipts.map(receipt=><li key={receipt.id}>{formatBrlMinor(receipt.appliedBrlCents)} aplicados{receipt.reversed?" · anulado":""}{settlement.priorReceiptIds.includes(receipt.id)?" · considerado na revisão vigente":""}</li>)}</ul>}
-      </li>)}</ul></details></li>)}</ol><ol className="financial-history">{settlement.receipts.map(row=>{const reversed=settlement.reversals.some(reverse=>reverse.receiptId===row.id),operation=settlement.operations.find(op=>op.id===row.operationId),excess=settlement.excesses.find(item=>item.receiptId===row.id);return <li key={row.id}><strong>{person(row.debtorId)} → {person(row.creditorId)} · {formatBrlMinor(row.amountBrlCents)}{reversed?" · anulado":""}{row.returnsReceiptId?" · devolução real":""}{settlement.priorReceiptIds.includes(row.id)?" · considerado na revisão vigente":""}</strong><p>{operation?.reason} · {operation?.occurredAt?new Date(operation.occurredAt).toLocaleString("pt-BR"):"Ocorrência não informada"}</p>{excess&&!excess.reversed&&<p>Excesso real: {formatBrlMinor(excess.excessBrlCents)} · devolvido {formatBrlMinor(excess.returnedBrlCents)} · {formatBrlMinor(excess.openBrlCents)} {excess.pendingReview?"em conferência":"a devolver"}{excess.compensatedBrlCents>0?` · compensado na revisão ${formatBrlMinor(excess.compensatedBrlCents)}`:""}</p>}{!reversed&&<div className="financial-actions"><Button size="sm" variant="ghost" onClick={()=>setReceipt({original:row,reverse:true})}>Anular registro</Button>{(excess?.openBrlCents??0)>0&&row.versionId===settlement.latest?.id&&<Button size="sm" variant="outline" disabled={settlement.needsReview} onClick={()=>setReceipt({original:row})}>Registrar devolução real</Button>}</div>}</li>;})}</ol></details>
-    </section>}
-    {topups?.nextAfterSequence!==null&&topups?.nextAfterSequence!==undefined&&<Button variant="ghost" size="sm" onClick={async()=>{const response=await costRequest<Topups>(`/api/hubbuy/accounts/${freight.pkg.accountId}/topups?afterSequence=${topups.nextAfterSequence}`,undefined,data.workspaceId);if(response.ok&&response.data)setTopups({...response.data,items:[...topups.items,...response.data.items]});}}>Carregar mais recargas de referência</Button>}
-    {(action==="freight"||action==="reverse")&&<FreightForm value={value} topups={topups?.items??[]} url={url} reverse={action==="reverse"} onClose={()=>setAction(null)} onRefresh={refresh}/>}{action==="issue"&&<SettlementForm value={value} topups={topups?.items??[]} url={url} onClose={()=>setAction(null)} onRefresh={refresh}/>}{receipt&&<ReceiptForm value={value} {...receipt} url={url} onClose={()=>setReceipt(null)} onRefresh={refresh}/>}
+      </li>)}</ul></details></li>)}</ol><ol className="financial-history">{settlement.receipts.map(row=>{const reversed=settlement.reversals.some(reverse=>reverse.receiptId===row.id),operation=settlement.operations.find(op=>op.id===row.operationId),excess=settlement.excesses.find(item=>item.receiptId===row.id);return <li key={row.id}><strong>{person(row.debtorId)} pagou a {person(row.creditorId)} · {formatBrlMinor(row.amountBrlCents)}{reversed?" · anulado":""}{row.returnsReceiptId?" · devolução real":""}{settlement.priorReceiptIds.includes(row.id)?" · considerado na revisão vigente":""}</strong><p>{operation?.reason} · {operation?.occurredAt?new Date(operation.occurredAt).toLocaleString("pt-BR"):"Ocorrência não informada"}</p>{excess&&!excess.reversed&&<p>Excesso real: {formatBrlMinor(excess.excessBrlCents)} · devolvido {formatBrlMinor(excess.returnedBrlCents)} · {formatBrlMinor(excess.openBrlCents)} {excess.pendingReview?"em conferência":"a devolver"}{excess.compensatedBrlCents>0?` · compensado na revisão ${formatBrlMinor(excess.compensatedBrlCents)}`:""}</p>}{!reversed&&<div className="financial-actions"><Button size="sm" variant="ghost" disabled={!!error} onClick={()=>openReceipt({original:row,reverse:true})}>Anular registro</Button>{(excess?.openBrlCents??0)>0&&row.versionId===settlement.latest?.id&&<Button size="sm" variant="outline" disabled={!!error || settlement.needsReview} onClick={()=>openReceipt({original:row})}>Registrar devolução real</Button>}</div>}</li>;})}</ol></details>}
+      </div>}
+    </PackageSurface>
+    {(action==="freight"||action==="reverse")&&<FreightForm value={value} topups={topups?.items??[]} url={url} reverse={action==="reverse"} onClose={()=>setAction(null)} onRefresh={refresh}/>}{action==="issue"&&<SettlementForm value={value} topups={topups?.items??[]} url={url} onClose={()=>setAction(null)} onRefresh={refresh}/>}{receipt&&<ReceiptForm value={value} {...receipt} url={url} onClose={closeReceipt} onRefresh={refresh} onRecorded={showReceiptSuccess}/>}
     {refundAction&&<FreightRefundForm value={value} {...refundAction} url={url} onClose={()=>setRefundAction(null)} onRefresh={refresh}/>}
-  </section>;
+  </>;
+}
+
+function formatRecordedAt(value?: Date | string | null) {
+  return value ? new Date(value).toLocaleString("pt-BR") : "data indisponível";
 }

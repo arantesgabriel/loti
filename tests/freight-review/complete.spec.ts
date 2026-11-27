@@ -53,20 +53,48 @@ test("30 physical units: topup, freight, native settlement, conversion and actua
   await page.getByRole("dialog").getByRole("button",{name:"Confirmar",exact:true}).click();
   await page.getByRole("button",{name:"Conferir acerto",exact:false}).scrollIntoViewIfNeeded();await capture(page,"settlement-ready","#settlement-review");
   await page.getByRole("button",{name:"Conferir acerto",exact:false}).click();await page.getByLabel("Forma de acerto").selectOption("centralized");await page.getByRole("combobox",{name:"Centralizador",exact:true}).selectOption(fixture.people[0]);await page.getByLabel("Motivo / descrição").fill("Synthetic native settlement");await confirm(page,/Confirmo a compensação/,"Emitir acerto");await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.getByRole("button",{name:"Revisar / converter",exact:false}).click();await page.getByLabel("Conversão para o acerto").selectOption("topup");await page.getByRole("combobox",{name:"Recarga de referência",exact:true}).selectOption({index:1});await page.getByLabel("Origem / motivo do par").fill("Synthetic topup captured reference");await page.getByLabel("Motivo / descrição").fill("Synthetic settlement converted");await confirm(page,/Confirmo a compensação/,"Emitir acerto");await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.getByText("Histórico de financiamento e cálculo por unidade",{exact:true}).click();await page.getByRole("button",{name:"Conferir cálculo por unidade",exact:true}).click();await expect(page.getByRole("list",{name:"Parcelas capturadas"})).toBeVisible();expect(await page.getByRole("list",{name:"Parcelas capturadas"}).getByRole("listitem").count()).toBeLessThanOrEqual(100);
-  await page.getByText("Histórico de financiamento e cálculo por unidade",{exact:true}).click();
-  for(const width of [320,390,768,1024,1440]){await page.setViewportSize({width,height:1000});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);await page.screenshot({path:`artifacts/freight-review/settlement-${width}.png`,fullPage:true});}
+  await page.getByRole("button",{name:"Ações do acerto"}).click();await page.getByRole("menuitem",{name:"Revisar / converter acerto"}).click();await page.getByLabel("Conversão para o acerto").selectOption("topup");await page.getByRole("combobox",{name:"Recarga de referência",exact:true}).selectOption({index:1});await page.getByLabel("Origem / motivo do par").fill("Synthetic topup captured reference");await page.getByLabel("Motivo / descrição").fill("Synthetic settlement converted");await confirm(page,/Confirmo a compensação/,"Emitir acerto");await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button",{name:/Memória de cálculo/}).click();await page.getByRole("button",{name:"Conferir cálculo por unidade",exact:true}).click();await expect(page.getByRole("list",{name:"Parcelas capturadas"})).toBeVisible();expect(await page.getByRole("list",{name:"Parcelas capturadas"}).getByRole("listitem").count()).toBeLessThanOrEqual(100);
+  await page.getByRole("dialog").getByRole("button",{name:"Fechar",exact:true}).click();
+  for (const [width, height] of [[360,800],[390,844],[430,932],[768,1024],[1366,768],[1920,1080]]) {
+    await page.setViewportSize({width,height});
+    const layout = await page.evaluate(() => {
+      const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const first = rect(".orders-package-step-card:first-child");
+      const last = rect(".orders-package-step-card:last-child");
+      const summary = rect(".orders-package-cost-card");
+      const funding = rect("#pagamento-hubbuy");
+      const settlement = rect("#acerto-frete");
+      return {
+        overflow: document.documentElement.scrollWidth > innerWidth,
+        overview: summary.left > first.left
+          ? Math.abs(summary.top - first.top) <= 1 && Math.abs(summary.bottom - last.bottom) <= 1
+          : summary.top >= last.bottom,
+        finance: settlement.left > funding.left
+          ? Math.abs(funding.top - settlement.top) <= 1 && Math.abs(funding.bottom - settlement.bottom) <= 1
+            && Math.abs(rect("#pagamento-hubbuy footer").top - rect("#acerto-frete footer").top) <= 1
+          : settlement.top >= funding.bottom,
+      };
+    });
+    expect(layout).toEqual({ overflow: false, overview: true, finance: true });
+    await page.screenshot({path:`artifacts/freight-review/settlement-${width}.png`,fullPage:true});
+  }
   await receiveAll(page);
+  await page.getByRole("button", { name: "Atualizar etapa" }).click();
+  await page.getByRole("radio", { name: /^A caminho\b/ }).check();
+  await page.getByRole("button", { name: "Salvar etapa" }).click();
+  await expect(page.locator(".orders-package-tracker [aria-current=step]")).toHaveText("A caminho");
 });
 
 async function receiveAll(page:Page){
   await page.setViewportSize({width:1440,height:1000});
   let partial=false;
-  while(await page.getByRole("button",{name:"Registrar PIX",exact:true}).count()){
-    const buyer=page.locator(".financial-claims > li").filter({hasText:"Pessoa B → Pessoa A"}).getByRole("button",{name:"Registrar PIX",exact:true});
-    const button=!partial&&await buyer.count()?buyer:page.getByRole("button",{name:"Registrar PIX",exact:true}).first();
-    if(await button.isDisabled())break;
+  const transfers = page.getByRole("button", { name: "Registrar transferência", exact: true });
+  while (await transfers.count()) {
+    const buyer = page.locator(".package-transfer-list > li").filter({ hasText: "Pessoa B" })
+      .getByRole("button", { name: "Registrar transferência", exact: true });
+    const button = !partial && await buyer.count() ? buyer : transfers.first();
+    if (await button.isDisabled()) break;
     if(!partial){
       await page.setViewportSize({width:390,height:844});
       await button.click();
@@ -81,15 +109,38 @@ async function receiveAll(page:Page){
     await button.click();
     const firstReceipt=!partial;
     if(firstReceipt){await expect(page.getByLabel("BRL efetivamente transferidos")).toHaveValue("");await page.getByLabel("BRL efetivamente transferidos").fill(partialAmount);await expect(page.getByRole("dialog")).toContainText("Restante após o PIX");partial=true;}else await page.getByRole("button",{name:"Usar valor em aberto"}).click();
-    await page.getByLabel("Motivo / descrição").fill("Synthetic actual bank transfer observed");await confirm(page,/Conferi os valores/,"Confirmar PIX");await expect(page.getByRole("dialog")).toHaveCount(0);
-    if(firstReceipt){await page.reload();await expect(page.locator(".financial-claims")).toContainText("Parcialmente acertado");await page.locator("#acerto-frete").scrollIntoViewIfNeeded();await capture(page,"partial-reload","#acerto-frete h3");}
+    await page.getByLabel("Motivo / descrição").fill("Synthetic actual bank transfer observed");
+    if (firstReceipt) {
+      const endpoint = `**/api/logistics/packages/${fixture.packageId}/finance`;
+      let rejected = false;
+      await page.route(endpoint, async route => {
+        if (route.request().method() === "POST" && route.request().postDataJSON().operation === "receipt.record" && !rejected) {
+          rejected = true;
+          await route.fulfill({ status: 422, json: { error: "Registro sintético recusado" } });
+        } else {
+          await route.continue();
+        }
+      });
+      await confirm(page,/Conferi os valores/,"Confirmar PIX");
+      await expect(page.getByRole("dialog").getByRole("alert")).toContainText("Registro sintético recusado");
+      await expect(page.locator(".package-receipt-status")).toHaveText("");
+      await page.unroute(endpoint);
+    }
+    await confirm(page,/Conferi os valores/,"Confirmar PIX");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.locator(".package-receipt-status")).toHaveText("Transferência registrada.");
+    if(firstReceipt){await page.reload();await page.getByRole("button",{name:"Ver todos",exact:true}).click();await expect(page.getByRole("dialog").locator(".financial-claims")).toContainText("Parcialmente acertado");await page.keyboard.press("Escape");await page.locator("#acerto-frete").scrollIntoViewIfNeeded();await capture(page,"partial-reload","#acerto-frete h3");}
   }
-  await expect(page.locator(".financial-claims")).toContainText("Acertado");
+  await expect(page.locator("#acerto-frete")).toContainText("Sem saldo em aberto");
+  await expect(page.locator("#acerto-frete .package-amount-visual")).toHaveText(/0,00/);
+  await page.getByRole("button",{name:"Ver todos",exact:true}).click();
+  await expect(page.getByRole("dialog").locator(".financial-claims")).toContainText("Acertado");
+  await page.keyboard.press("Escape");
   await page.locator("#acerto-frete").scrollIntoViewIfNeeded();await capture(page,"paid-claims","#acerto-frete h3");
-  await page.evaluate(()=>{localStorage.setItem("loti.theme","dark");});await page.reload();await expect(page.getByRole("heading",{name:"Pagamento à HubBuy",exact:true})).toBeVisible();await page.setViewportSize({width:390,height:1000});await page.screenshot({path:"artifacts/freight-review/receipts-dark-390.png",fullPage:true});
+  await page.evaluate(()=>{localStorage.setItem("loti.theme","dark");});await page.reload();await expect(page.getByRole("heading",{name:"Financiamento do frete",exact:true})).toBeVisible();await page.setViewportSize({width:390,height:1000});await page.screenshot({path:"artifacts/freight-review/receipts-dark-390.png",fullPage:true});
 }
 
 test("remaining real receipts on an already converted review fixture",async({page})=>{
   test.skip(process.env.FREIGHT_REVIEW_RECEIPTS_ONLY!=="1","Run only against a previously converted synthetic fixture.");
-  await page.goto("/login");await page.getByLabel("Email",{exact:true}).fill(fixture.login);await page.getByLabel("Senha",{exact:true}).fill(fixture.password);await page.getByRole("button",{name:"Entrar",exact:true}).click();await page.waitForURL("**/favorites");await page.goto(`/packages/detail/${fixture.packageId}`);await expect(page.getByRole("heading",{name:"Pagamento à HubBuy",exact:true})).toBeVisible();await receiveAll(page);
+  await page.goto("/login");await page.getByLabel("Email",{exact:true}).fill(fixture.login);await page.getByLabel("Senha",{exact:true}).fill(fixture.password);await page.getByRole("button",{name:"Entrar",exact:true}).click();await page.waitForURL("**/favorites");await page.goto(`/packages/detail/${fixture.packageId}`);await expect(page.getByRole("heading",{name:"Financiamento do frete",exact:true})).toBeVisible();await receiveAll(page);
 });

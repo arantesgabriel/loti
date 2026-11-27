@@ -505,7 +505,7 @@ function useQcRequestController() {
   return { abort, begin };
 }
 
-export function QcGalleryButton({ purchaseId, itemId, itemName, canManageHere = false, triggerLabel = "Ver QC", triggerAriaLabel, costThumbnails, costIdentity, galleryPreview = false, galleryPreviewLimit, bottomSheet = false }: { purchaseId: string; itemId: string; itemName: string; canManageHere?: boolean; triggerLabel?: string; triggerAriaLabel?: string; costThumbnails?: "desktop" | "mobile"; costIdentity?: { marker: ReactNode; label: ReactNode }; galleryPreview?: boolean; galleryPreviewLimit?: number; bottomSheet?: boolean }) {
+export function QcGalleryButton({ purchaseId, itemId, itemName, canManageHere = false, triggerLabel = "Ver QC", triggerAriaLabel, costThumbnails, costIdentity, galleryPreview = false, galleryPreviewLimit, labelCover = false, bottomSheet = false }: { purchaseId: string; itemId: string; itemName: string; canManageHere?: boolean; triggerLabel?: string; triggerAriaLabel?: string; costThumbnails?: "desktop" | "mobile"; costIdentity?: { marker: ReactNode; label: ReactNode }; galleryPreview?: boolean; galleryPreviewLimit?: number; labelCover?: boolean; bottomSheet?: boolean }) {
   const { data } = useWorkspace();
   const userId = data.currentUser.id;
   const [open, setOpen] = useState(false), [images, setImages] = useState<QcImage[]>([]), [loading, setLoading] = useState(false), [pageLoading, setPageLoading] = useState(false), [error, setError] = useState(""), [selectedImageId, setSelectedImageId] = useState<string | null>(null), [pageOffset, setPageOffset] = useState(0), [totalCount, setTotalCount] = useState(0), [primaryImageId, setPrimaryImageId] = useState<string | null>(null), [presentationRevision, setPresentationRevision] = useState(0), [canSetCover, setCanSetCover] = useState(false), [original, setOriginal] = useState<{ imageId: string | null; url: string; stage: "idle" | "loading" | "source" | "fallback-loading" | "fallback" | "failed" }>({ imageId: null, url: "", stage: "idle" }), [confirmDelete, setConfirmDelete] = useState<string | null>(null), [deleting, setDeleting] = useState(false), [savingCover, setSavingCover] = useState(false);
@@ -639,7 +639,15 @@ export function QcGalleryButton({ purchaseId, itemId, itemName, canManageHere = 
       const trigger = (event.target as Element).closest<HTMLButtonElement>("button[data-qc-image-id]");
       if (trigger) { galleryReturnImageId.current = trigger.dataset.qcImageId ?? null; galleryReturnFocus.current = trigger; }
     }}>
-      {!presentation ? previewWait ? <span role="status">Use Ver fotos para tentar novamente.</span> : <LoadingState label="Carregando miniaturas…" /> : presentation.qcCount === 0 ? <span>Nenhuma foto QC disponível para este produto.</span> : galleryImages.slice(0, galleryPreviewLimit).map((image, index) => <button type="button" key={image.id} data-qc-image-id={image.id} aria-label={`Abrir foto QC ${index + 1} de ${itemName}`} onClick={() => openGallery(image.id)}><QcPreviewImage image={image} userId={userId} workspaceId={data.workspaceId} purchaseId={purchaseId} alt={`Preview QC ${index + 1} de ${itemName}`} /></button>)}
+      {!presentation ? previewWait ? <span role="status">Use Ver fotos para tentar novamente.</span> : <LoadingState label="Carregando miniaturas…" /> : presentation.qcCount === 0 ? <span>Nenhuma foto QC disponível para este produto.</span> : galleryImages.slice(0, galleryPreviewLimit).map((image, index) => {
+        const isCover = labelCover && index === 0;
+        return <button type="button" key={image.id} data-qc-image-id={image.id}
+          aria-label={isCover ? `Abrir capa QC de ${itemName}` : `Abrir foto QC ${index + 1} de ${itemName}`}
+          onClick={() => openGallery(image.id)}>
+          <QcPreviewImage image={image} userId={userId} workspaceId={data.workspaceId} purchaseId={purchaseId} alt="" />
+          {isCover && <span className="qc-gallery-cover-label" aria-hidden="true">Capa</span>}
+        </button>;
+      })}
       {galleryPreviewLimit && presentation && presentation.qcCount > Math.min(galleryImages.length, galleryPreviewLimit) && <button type="button" className="qc-gallery-preview-more" aria-label={`Ver todas as ${presentation.qcCount} fotos QC de ${itemName}`} onClick={event => { galleryReturnImageId.current = null; galleryReturnFocus.current = event.currentTarget; openGallery(); }}>+{presentation.qcCount - Math.min(galleryImages.length, galleryPreviewLimit)}</button>}
     </div>}
     {costThumbnails ? <div className="cost-compact-identity" ref={identityRef}>

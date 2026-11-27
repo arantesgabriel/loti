@@ -127,7 +127,13 @@ test("personal warehouse arrival, explicit package assembly, and manual freight 
 
   await expect(page.getByRole("heading", { name: packageName, exact: true })).toBeVisible({ timeout: 45_000 });
   await expect(page.getByRole("heading", { name: "Resumo de custos", exact: true })).toBeVisible();
-  await page.getByText("Ver produtos do pacote (1)", { exact: true }).click();
+  const productsTrigger = page.getByRole("button", { name: "Ver produtos do pacote (1)", exact: true });
+  await productsTrigger.click();
+  const products = page.getByRole("dialog", { name: "Produtos do pacote" });
+  await expect(products.getByText(itemName, { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(products).toHaveCount(0);
+  await expect(productsTrigger).toBeFocused();
   await expect(page.getByText(itemName, { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator(".mobile-island a")).toHaveCount(5);
