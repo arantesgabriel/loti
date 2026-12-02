@@ -2,7 +2,7 @@ import {beforeEach,expect,it,vi} from "vitest";
 import {DomainError} from "@/lib/domain/errors";
 const mocks=vi.hoisted(()=>({user:vi.fn(),access:vi.fn(),freight:vi.fn(),settlement:vi.fn(),refund:vi.fn()}));
 vi.mock("@/lib/auth/session",()=>({requireUser:mocks.user}));
-vi.mock("@/lib/auth/origin",()=>({isTrustedAuthOrigin:(origin: string | null)=>origin==="http://localhost:3294"}));
+vi.mock("@/lib/auth/origin",()=>({authOrigin:()=>"http://localhost:3294"}));
 vi.mock("@/lib/db",()=>({db:{}}));
 vi.mock("@/lib/domain/authorization",()=>({authorization:()=>({requireActiveWorkspaceContext:mocks.access})}));
 vi.mock("@/lib/domain/package-freight-services",()=>({packageFreightServices:mocks.freight}));

@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isTrustedAuthOrigin } from "@/lib/auth/origin";
+import { authOrigin } from "@/lib/auth/origin";
 import { DomainError } from "./errors";
 
 export const packageCostPrivateHeaders = { "Cache-Control": "private, no-store" };
 
 export function requirePackageCostOrigin(request: Request) {
-  if (!isTrustedAuthOrigin(request.headers.get("origin"))) throw new DomainError("Origem da solicitação inválida.", 403);
+  if (request.headers.get("origin") !== authOrigin()) throw new DomainError("Origem da solicitação inválida.", 403);
 }
 
 export function packageCostFailure(error: unknown) {

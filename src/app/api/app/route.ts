@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth/session";
-import { isTrustedAuthOrigin } from "@/lib/auth/origin";
+import { authOrigin } from "@/lib/auth/origin";
 import { db } from "@/lib/db";
 import { createServices } from "@/lib/domain/services";
 import { DomainError } from "@/lib/domain/errors";
@@ -20,7 +20,8 @@ function failure(error: unknown) {
 export async function GET() { try { const user = await requireUser(); return NextResponse.json(await createServices(db, user.id).getData(), { headers: { "Cache-Control": "private, no-store" } }); } catch (e) { return failure(e); } }
 export async function POST(request: Request) {
   try {
-    if (!isTrustedAuthOrigin(request.headers.get("origin"))) throw new DomainError("Origem da solicitação inválida.", 403);
+    const expected = authOrigin();
+    if (request.headers.get("origin") !== expected) throw new DomainError("Origem da solicitação inválida.", 403);
     const user = await requireUser();
     const body = requestSchema.parse(await request.json());
     if (body.operation === "purchase.finalize" && await usesOrdersWorkflow(db) && request.headers.get("X-Loti-Workflow") !== "orders-v2") throw new DomainError("O fluxo de pedidos mudou. Atualize a página antes de finalizar.",409,"ORDERS_WORKFLOW_UPGRADE_REQUIRED");

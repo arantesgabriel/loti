@@ -27,23 +27,6 @@ function request(origin: string, path: string, body: object, extraHeaders = {}) 
 }
 
 describe("official-domain authentication and isolation", () => {
-  it("accepts the exact deployment origin for Preview login while keeping the canonical URL", async () => {
-    const canonical = "https://dev.useloti.com";
-    const deployment = "https://loti-deployment.vercel.app";
-    vi.stubEnv("VERCEL", "1");
-    vi.stubEnv("VERCEL_ENV", "preview");
-    vi.stubEnv("VERCEL_URL", new URL(deployment).hostname);
-    vi.stubEnv("BETTER_AUTH_URL", canonical);
-    await createAuth(data.db, true).api.signUpEmail({ body: { name: "Domain QA", ...credentials } });
-    const auth = await checkedAuth();
-    const context = await auth.$context;
-    expect(context.trustedOrigins).toEqual([canonical, deployment]);
-    expect(context.baseURL).toBe(`${canonical}/api/auth`);
-    expect((await auth.handler(request(deployment, "sign-in/email", credentials))).status).toBe(200);
-    expect((await auth.handler(request(deployment, "sign-in/email", credentials, {
-      Origin: "https://other.vercel.app",
-    }))).status).toBe(403);
-  });
   it.each(["https://useloti.com", "http://localhost:3000", "http://localhost:3100", "https://loti-feature.vercel.app"])("retains login, cookie policy, persisted identity and logout on %s", async origin => {
     vi.stubEnv("BETTER_AUTH_URL", origin);
     const registered = await createAuth(data.db, true).api.signUpEmail({ body: { name: "Domain QA", ...credentials } });

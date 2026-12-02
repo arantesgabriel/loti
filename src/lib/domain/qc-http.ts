@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isTrustedAuthOrigin } from "../auth/origin";
+import { authOrigin } from "../auth/origin";
 import { DomainError } from "./errors";
 import { QcDomainError } from "./qc-errors";
 
 export const qcPrivateHeaders = { "Cache-Control": "private, no-store", Vary: "Cookie, Origin" };
 export function requireQcOrigin(request: Request) {
-  if (!isTrustedAuthOrigin(request.headers.get("origin"))) throw new DomainError("Origem da solicitação inválida.", 403, "QC_ORIGIN_REJECTED");
+  if (request.headers.get("origin") !== authOrigin()) throw new DomainError("Origem da solicitação inválida.", 403, "QC_ORIGIN_REJECTED");
 }
 export function qcFailure(error: unknown) {
   if (error instanceof QcDomainError) {
