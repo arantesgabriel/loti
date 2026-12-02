@@ -11,14 +11,15 @@ import { abuseMessage, configuredLimit, persistentAuthStorage, privateKey, requi
 import { loginDestination } from "./redirect";
 import { DomainError } from "../domain/errors";
 import * as schema from "../db/schema";
-import { authOrigin } from "./origin";
+import { authOrigin, authTrustedOrigins, isTrustedAuthOrigin } from "./origin";
 import { passwordChangeSchema, profileNameSchema } from "./profile-validation";
 import { confirmReferralAttribution } from "../domain/referrals";
 export type AuthOptions = { emailTransport?: EmailTransport; scheduleEmail?: (task: () => Promise<void>) => void; activationResendRecipient?: string };
 export function createAuth(db: AuthDatabase, operator = false, options: AuthOptions = {}) {
   const mail = emailService(db, options.emailTransport);
   return betterAuth({
-    appName: "Loti", baseURL: authOrigin(),
+    // Better Auth already trusts baseURL.
+    appName: "Loti", baseURL: authOrigin(), trustedOrigins: authTrustedOrigins().slice(1),
     database: drizzleAdapter(db, { provider: "sqlite", schema }),
     emailAndPassword: {
       enabled: true, disableSignUp: !operator, autoSignIn: !operator, minPasswordLength: 12, maxPasswordLength: 128,
@@ -62,7 +63,7 @@ export function createAuth(db: AuthDatabase, operator = false, options: AuthOpti
     logger: { disabled: true },
     hooks: {
       before: createAuthMiddleware(async ctx => {
-        if (["/request-password-reset", "/send-verification-email", "/reset-password"].includes(ctx.path) && ctx.request && ctx.request.headers.get("origin") !== authOrigin()) {
+        if (["/request-password-reset", "/send-verification-email", "/reset-password"].includes(ctx.path) && ctx.request && !isTrustedAuthOrigin(ctx.request.headers.get("origin"))) {
           throw APIError.from("FORBIDDEN", { code: "AUTH_ORIGIN_INVALID", message: "A origem desta solicitação não é permitida." });
         }
         if (ctx.path === "/sign-in/email" || ctx.path === "/request-password-reset") {
@@ -103,7 +104,7 @@ export function createAuth(db: AuthDatabase, operator = false, options: AuthOpti
           if (!user || user.verified) throw APIError.from("BAD_REQUEST", { code: "INVALID_TOKEN", message: "Link inválido ou já utilizado." });
         }
         if (ctx.path !== "/update-user" && ctx.path !== "/change-password") return;
-        if (ctx.request && ctx.request.headers.get("origin") !== authOrigin()) {
+        if (ctx.request && !isTrustedAuthOrigin(ctx.request.headers.get("origin"))) {
           throw APIError.from("FORBIDDEN", { code: "PROFILE_ORIGIN_INVALID", message: "A origem desta solicitação não é permitida." });
         }
         const session = await getAuthoritativeSessionFromCtx(ctx);

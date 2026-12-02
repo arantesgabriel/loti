@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { authOrigin } from "../auth/origin";
+import { isTrustedAuthOrigin } from "../auth/origin";
 import { DomainError } from "./errors";
 export const privateHeaders = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" };
 export function invitationFailure(error: unknown) {
@@ -10,6 +10,5 @@ export function invitationFailure(error: unknown) {
   return NextResponse.json({ error: message }, { status, headers: privateHeaders });
 }
 export function requireInvitationOrigin(request: Request) {
-  const origin = authOrigin();
-  if (request.headers.get("origin") !== origin) throw new DomainError("Origem da solicitação inválida.", 403);
+  if (!isTrustedAuthOrigin(request.headers.get("origin"))) throw new DomainError("Origem da solicitação inválida.", 403);
 }
