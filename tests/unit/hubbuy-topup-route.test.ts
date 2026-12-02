@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DomainError } from "@/lib/domain/errors";
 const mocks = vi.hoisted(() => ({ user: vi.fn(), factory: vi.fn(), preview: vi.fn(), record: vi.fn(), previewReversal: vi.fn(), reverse: vi.fn() }));
 vi.mock("@/lib/auth/session", () => ({ requireUser: mocks.user }));
-vi.mock("@/lib/auth/origin", () => ({ authOrigin: () => "http://localhost:3294" }));
+vi.mock("@/lib/auth/origin", () => ({ isTrustedAuthOrigin: (origin: string | null) => origin === "http://localhost:3294" }));
 vi.mock("@/lib/db", () => ({ db: {} }));
 vi.mock("@/lib/domain/hubbuy-topup-services", () => ({ hubbuyTopupServices: mocks.factory }));
 import { POST } from "@/app/api/hubbuy/accounts/[accountId]/topups/route";
