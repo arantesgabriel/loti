@@ -5,7 +5,7 @@ import { ensurePersonalWorkspaceInTransaction } from "../domain/personal-workspa
 import { DomainError } from "../domain/errors";
 import { serializeDomainTransaction } from "../domain/transaction-lock";
 import { createAuth, type AuthOptions } from "./config";
-import { authOrigin } from "./origin";
+import { isTrustedAuthOrigin } from "./origin";
 import { publicSignupSchema, sendActivationEmail } from "./activation";
 import { abuseMessage, privateKey, requireLimits, trustedClientIp, type AuthDatabase } from "./security-limits";
 import { captureReferralAttribution } from "../domain/referrals";
@@ -16,7 +16,7 @@ const signupQueues = new Map<string, Promise<void>>();
 function json(body: unknown, status: number, extra: Record<string, string> = {}) {
   return Response.json(body, { status, headers: { ...privateHeaders, ...extra } });
 }
-function validOrigin(request: Request) { return request.headers.get("origin") === authOrigin(); }
+function validOrigin(request: Request) { return isTrustedAuthOrigin(request.headers.get("origin")); }
 async function requestJson(request: Request, maxBytes = 16_384) {
   const declared = Number(request.headers.get("content-length") ?? 0);
   if (Number.isFinite(declared) && declared > maxBytes) return { valid: false, tooLarge: true } as const;
