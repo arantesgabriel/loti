@@ -2,7 +2,7 @@
 
 ## Operational UI
 
-Favorites Cards/List, Current Purchase, History, detail sheets and favorite pickers use **functional category markers**: small, neutral, low emphasis and independent of the specific item, brand or listing. Product name, variation, price, owner, platform and actions dominate. Purchase status, quantity and subtotal also precede the marker.
+Favorites, Current Purchase, History, detail sheets and favorite pickers use **functional category markers**: small, neutral, low emphasis and independent of the specific item, brand or listing. Product name, variation, price, owner, platform and actions dominate. Purchase status, quantity and subtotal also precede the marker.
 
 Never use large product images, real thumbnails, generic 3D product renders, product logos or per-category colors in these surfaces. Cards have no large image header. No remote classification, image scraping, AI or runtime generation.
 
@@ -82,8 +82,7 @@ Normalize accents/case before matching. Use explicit ordered matching so `ssd nv
 
 | Surface | Desktop tile | Mobile tile | SVG |
 | --- | --- | --- | --- |
-| Favorites Cards | 36px | 28px | 22px / 18px |
-| Favorites List | 30px | 26px | 19px |
+| Favorites | 36px | 36px | 22px |
 | Purchase / History | 24px; 22px at intermediate widths | 20px | 20px / 18px |
 | Picker / detail sheets | 36px | 36px | 22px |
 
@@ -101,4 +100,4 @@ Large gray 3D/clay archetypes and the public product-render asset directory were
 
 ## Validation
 
-Unit tests cover all 20 categories, accents/case, ordered NVMe matching and corrupt-key fallback. E2E checks both favorite modes at 320/390/768/1024/1440px, marker sizes, absent item images, purchase checkbox priority, persisted view preference, immutable history and drawer markers. Screenshots at 390/1440px are inspected for content hierarchy and responsive coherence.
+Unit tests cover all 20 categories, accents/case, ordered NVMe matching and corrupt-key fallback. Browser tests cover the adaptive Favorites card at six viewports, marker sizes, existing view preference compatibility, purchase checkbox priority, immutable history and drawer markers. Screenshots in both themes show the stacked and horizontal card layouts.

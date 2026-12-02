@@ -7,6 +7,7 @@ import { Eye, EyeOff, Info } from "lucide-react";
 import { authClient } from "@/lib/auth/client";
 import { passwordChangeFormSchema, type PasswordChangeInput } from "@/lib/auth/profile-validation";
 import { Button } from "@/components/ui/button";
+import { PendingLabel } from "@/components/ui/loading";
 
 type Fields = PasswordChangeInput & { confirmPassword: string };
 
@@ -185,7 +186,7 @@ export function ProfilePasswordForm({ pending, onPendingChange, onDirtyChange }:
     <p className="profile-session-note"><Info size={20} aria-hidden="true" /><span>Após a troca, você continuará conectado neste dispositivo. As outras sessões serão encerradas.</span></p>
     {message && <p className={messageIsSuccess ? "profile-success" : "error"} role={messageIsSuccess ? "status" : "alert"}>{message}</p>}
     <div className="profile-form-actions">
-      <Button type="submit" disabled={pending || isSubmitting}>{isSubmitting ? "Salvando…" : "Salvar nova senha"}</Button>
+      <Button type="submit" aria-busy={isSubmitting} disabled={pending || isSubmitting}><PendingLabel pending={isSubmitting} label="Salvando…">Salvar nova senha</PendingLabel></Button>
       <Button type="button" variant="outline" disabled={pending || isSubmitting} onClick={clearFields}>Cancelar</Button>
     </div>
   </form>;

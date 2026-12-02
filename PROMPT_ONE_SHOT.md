@@ -4,6 +4,8 @@ You are the primary implementation agent responsible for building the complete L
 
 Do not treat this as a brainstorming task. Product, UX and architecture decisions have already been made. Your job is to **implement the specification faithfully, validate it continuously, and finish the MVP**.
 
+The approved Phase 2 Favorites refactor supersedes the original List/Cards UI requirements below. Favorites use one responsive card as described in [the design specification](docs/06_DESIGN.md#favorites-card). Stored view values remain readable for compatibility.
+
 ---
 
 ## 0. Mandatory preparation

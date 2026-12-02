@@ -1,7 +1,9 @@
 "use client";
 
 import { LoadingState } from "@/components/ui/loading-state";
+import { LoadingStatus, PendingLabel } from "@/components/ui/loading";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Archive, ArrowDown, ArrowUp, ChevronDown, ChevronRight, Coins, Info, Plus, Search, Trash2 } from "lucide-react";
@@ -20,6 +22,27 @@ import { useWorkspace } from "@/components/workspace-provider";
 import type { hubbuyBalanceServices } from "@/lib/domain/hubbuy-balance-services";
 import "./hubbuy-accounts.css";
 
+function useAccountReadRequests(workspaceId: string) {
+  const requests = useRef(new Map<string, AbortController>());
+  useEffect(() => {
+    const pending = requests.current;
+    return () => {
+      for (const request of pending.values()) request.abort();
+      pending.clear();
+    };
+  }, [workspaceId]);
+  return useCallback((key: string) => {
+    const pending = requests.current;
+    pending.get(key)?.abort();
+    const request = new AbortController();
+    pending.set(key, request);
+    return {
+      signal: request.signal,
+      finish() { if (pending.get(key) === request) pending.delete(key); },
+    };
+  }, []);
+}
+
 type Detail = CostTrackingView;
 type Account = Detail["hubbuyAccounts"][number] & { canActivateWithZero?: boolean; canDelete?: boolean; canDiscardIncorrectRegistration?: boolean; deletionBlockReason?: string | null };
 type AccountBalance = { account: Account; ledgerBalanceCnyMinor: number; reconciled: boolean; rights: IndividualRight[]; traceability: PersonBalanceHistory[]; reconciliation: null | { mode: "chronological" | "remainder"; priorActivityDescription: string | null; priorActivityOccurredAt: Date | null; events: { id: string; eventType: "legacy_receipt" | "synthetic_use"; description: string; sourceReference: string | null; amountCnyMinor: number; historicalBrlCents: number; occurredAt: Date; recordedAt: Date | null }[] } };
@@ -27,16 +50,16 @@ type Statement = Awaited<ReturnType<ReturnType<typeof hubbuyBalanceServices>["re
 const localDateTime = () => { const date = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000); return date.toISOString().slice(0, 16); };
 const formatBrlCents = formatBrlMinor;
 
-export function HubBuyAccountsPanel({ workspaceId, actorId, members, initialAccounts, personal = false }: { workspaceId: string; actorId: string; members: { id: string; name: string }[]; initialAccounts: Account[]; personal?: boolean }) {
+export function HubBuyAccountsPanel({ workspaceId, actorId, members, initialAccounts, initialAccountId, returnPackageId, personal = false }: { workspaceId: string; actorId: string; members: { id: string; name: string }[]; initialAccounts: Account[]; initialAccountId?: string; returnPackageId?: string; personal?: boolean }) {
   const { registerWorkspaceDraft } = useWorkspace();
   const [adjustmentDraft, setAdjustmentDraft] = useState<{ accountId: string; reversal?: { id: string; reason: string | null } } | null>(null);
   const [topupAccountId,setTopupAccountId]=useState<string|null>(null);
   const [statementDetail, setStatementDetail] = useState<Statement["entries"][number] | null>(null);
   const [accounts, setAccounts] = useState<Account[]>(initialAccounts);
-  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(initialAccounts[0]?.id ?? null);
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(initialAccounts.find(account=>account.id===initialAccountId)?.id ?? initialAccounts[0]?.id ?? null);
   const [query, setQuery] = useState("");
   const [balanceErrors, setBalanceErrors] = useState<Record<string, string | null>>({});
-  const [statementErrors, setStatementErrors] = useState<Record<string, string | null>>({});
+  const [statementErrors, setStatementErrors] = useState<Record<string, { message: string; afterSequence?: number } | null>>({});
   const [balanceLoading, setBalanceLoading] = useState<Record<string, boolean>>({});
   const [statementLoading, setStatementLoading] = useState<Record<string, boolean>>({});
   const [createOpen, setCreateOpen] = useState(false);
@@ -66,6 +89,7 @@ export function HubBuyAccountsPanel({ workspaceId, actorId, members, initialAcco
   const createInput = useRef<HTMLInputElement>(null);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
   const menuAction = useRef<(() => void) | null>(null);
+  const startRead = useAccountReadRequests(workspaceId);
 
   useEffect(() => registerWorkspaceDraft("hubbuy-account-editor", createOpen || !!reconcilingId || !!zeroActivation || !!archiveDraft || !!deleteDraft || !!adjustmentDraft || !!topupAccountId), [registerWorkspaceDraft, createOpen, reconcilingId, zeroActivation, archiveDraft, deleteDraft, adjustmentDraft,topupAccountId]);
 
@@ -75,25 +99,31 @@ export function HubBuyAccountsPanel({ workspaceId, actorId, members, initialAcco
   }
 
   const loadBalance = useCallback(async (accountId: string) => {
+    const request = startRead(`balance:${accountId}`);
     setBalanceLoading(current => ({ ...current, [accountId]: true }));
     setBalanceErrors(current => ({ ...current, [accountId]: null }));
-    const result = await costRequest<AccountBalance>(`/api/hubbuy/accounts/${encodeURIComponent(accountId)}`, undefined, workspaceId);
+    const result = await costRequest<AccountBalance>(`/api/hubbuy/accounts/${encodeURIComponent(accountId)}`, undefined, workspaceId, request.signal);
+    request.finish();
+    if (request.signal.aborted) return null;
     if (result.ok && result.data) setBalances(current => ({ ...current, [accountId]: result.data! }));
     else setBalanceErrors(current => ({ ...current, [accountId]: result.error ?? "Não foi possível carregar os direitos da conta." }));
     setBalanceLoading(current => ({ ...current, [accountId]: false }));
     return result.data ?? null;
-  }, [workspaceId]);
+  }, [startRead, workspaceId]);
 
   const loadStatement = useCallback(async (accountId: string, afterSequence?: number) => {
+    const request = startRead(`statement:${accountId}`);
     setStatementLoading(current => ({ ...current, [accountId]: true }));
     setStatementErrors(current => ({ ...current, [accountId]: null }));
     const query = new URLSearchParams({ limit: "10", order: statementOrder, ...(afterSequence === undefined ? {} : { afterSequence: String(afterSequence) }) });
-    const result = await costRequest<Statement>(`/api/hubbuy/accounts/${encodeURIComponent(accountId)}/statement?${query}`, undefined, workspaceId);
+    const result = await costRequest<Statement>(`/api/hubbuy/accounts/${encodeURIComponent(accountId)}/statement?${query}`, undefined, workspaceId, request.signal);
+    request.finish();
+    if (request.signal.aborted) return null;
     if (result.ok && result.data) setStatements(current => ({ ...current, [accountId]: { accountId, entries: [...(afterSequence === undefined ? [] : current[accountId]?.entries ?? []), ...result.data!.entries], nextAfterSequence: result.data!.nextAfterSequence } }));
-    else setStatementErrors(current => ({ ...current, [accountId]: result.error ?? "Não foi possível carregar o extrato." }));
+    else setStatementErrors(current => ({ ...current, [accountId]: { message: result.error ?? "Não foi possível carregar o extrato.", afterSequence } }));
     setStatementLoading(current => ({ ...current, [accountId]: false }));
     return result.data ?? null;
-  }, [statementOrder, workspaceId]);
+  }, [startRead, statementOrder, workspaceId]);
 
   const selectedAccount = accounts.find(account => account.id === selectedAccountId) ?? accounts[0];
   const selectedId = selectedAccount?.id;
@@ -307,7 +337,6 @@ export function HubBuyAccountsPanel({ workspaceId, actorId, members, initialAcco
                 action();
               }}>
                 {adjustmentAllowed && <DropdownMenu.Item onSelect={() => { menuAction.current = () => setAdjustmentDraft({ accountId: account.id }); }}><Plus size={16} aria-hidden="true"/>Registrar crédito/ajuste</DropdownMenu.Item>}
-                {adjustmentAllowed && <DropdownMenu.Item onSelect={()=>{menuAction.current=()=>setTopupAccountId(account.id);}}><Plus size={16} aria-hidden="true"/>Registrar recarga</DropdownMenu.Item>}
                 {account.status === "reconciling" && <>
                   {account.canActivateWithZero && <DropdownMenu.Item onSelect={() => { menuAction.current = () => { setZeroConfirmed(false); setZeroActivation(account); }; }}>Ativar com saldo zero</DropdownMenu.Item>}
                   <DropdownMenu.Item onSelect={() => { menuAction.current = () => { setReconcilingId(account.id); setReconciliationModes(current => ({ ...current, [account.id]: run?.mode ?? "remainder" })); }; }}>Conciliar saldo que já existia</DropdownMenu.Item>
@@ -324,10 +353,11 @@ export function HubBuyAccountsPanel({ workspaceId, actorId, members, initialAcco
               <span className="hubbuy-balance-brl">{historicalBrl === undefined ? balanceErrors[account.id] ? "Base histórica indisponível" : "Carregando base histórica…" : formatBrlCents(historicalBrl)} <small>· base histórica</small></span>
               <span className="hubbuy-balance-symbol" aria-hidden="true"><Coins size={32} strokeWidth={1.5}/></span>
             </div>
-            <HubBuyIndividualRights key={account.id} traceability={balance?.traceability} members={members} loading={!!balanceLoading[account.id]} failed={!!balanceErrors[account.id]} reconciled={!!balance?.reconciled && account.status !== "reconciling"}/>
-            <TopupHistory key={`topups:${account.id}`} account={balance?.account??account} onRefresh={async()=>{await loadBalance(account.id);await loadStatement(account.id);await refreshAccounts();}}/>
-            {balanceErrors[account.id] && <div className="hubbuy-load-error" role="alert"><p>{balanceErrors[account.id]}</p><Button size="sm" variant="outline" disabled={balanceLoading[account.id]} onClick={() => void loadBalance(account.id)}>Tentar novamente</Button></div>}
             {!account.canDelete && account.deletionBlockReason && <div className="hubbuy-account-notice"><Info size={19} aria-hidden="true"/><p>{account.deletionBlockReason}</p></div>}
+            <HubBuyIndividualRights key={account.id} traceability={balance?.traceability} members={members} loading={!!balanceLoading[account.id]} failed={!!balanceErrors[account.id]} reconciled={!!balance?.reconciled && account.status !== "reconciling"}/>
+            {returnPackageId && <Link href={`/packages/detail/${encodeURIComponent(returnPackageId)}#pagamento-hubbuy`}>Voltar ao pagamento do pacote</Link>}
+            <TopupHistory key={`${workspaceId}:${account.id}`} account={balance?.account??account} onRecord={adjustmentAllowed ? () => setTopupAccountId(account.id) : undefined} onRefresh={async()=>{await loadBalance(account.id);await loadStatement(account.id);await refreshAccounts();}}/>
+            {balanceErrors[account.id] && <div className="hubbuy-load-error" role="alert"><p>{balanceErrors[account.id]}</p><Button size="sm" variant="outline" disabled={balanceLoading[account.id]} onClick={() => void loadBalance(account.id)}>Tentar novamente</Button></div>}
             {account.status === "reconciling" && reconcilingId === account.id && <div className="cost-account-reconcile">
             <label>Modo de conciliação<select disabled={!!run || saving} value={mode} onChange={event => setReconciliationModes(current => ({ ...current, [account.id]: event.target.value as "remainder" | "chronological" }))}><option value="remainder">Abrir pelo saldo remanescente</option><option value="chronological">Reconstruir eventos cronológicos</option></select></label>
             {mode === "chronological" && !run && <div className="cost-account-reconcile-guide"><p className="muted">Registre os recebimentos antigos e os usos posteriores em ordem de data real. A conta só será ativada quando saldo e direitos individuais fecharem.</p><Button type="button" size="sm" disabled={saving} onClick={() => void beginChronological(account)}>Iniciar reconstrução cronológica</Button></div>}
@@ -356,7 +386,7 @@ export function HubBuyAccountsPanel({ workspaceId, actorId, members, initialAcco
           </div>}
           </article>
           <section className="hubbuy-statement" aria-labelledby="hubbuy-statement-title">
-            <div className="hubbuy-section-heading"><div><h2 id="hubbuy-statement-title">Extrato da conta</h2><p className="muted">Movimentações registradas nessa conta.</p></div><label className="hubbuy-statement-order">Ordenar por<select value={statementOrder} disabled={!!statementLoading[account.id]} onChange={event => { setStatements({}); setStatementOrder(event.target.value as "asc" | "desc"); }}><option value="desc">Mais recentes primeiro</option><option value="asc">Mais antigas primeiro</option></select></label></div>
+            <div className="hubbuy-section-heading"><div><h2 id="hubbuy-statement-title">Extrato da conta</h2><p className="muted">{statement && statementLoading[account.id] ? <LoadingStatus>Atualizando extrato…</LoadingStatus> : "Movimentações registradas nessa conta."}</p></div><label className="hubbuy-statement-order">Ordenar por<select value={statementOrder} disabled={!!statementLoading[account.id]} onChange={event => setStatementOrder(event.target.value as "asc" | "desc")}><option value="desc">Mais recentes primeiro</option><option value="asc">Mais antigas primeiro</option></select></label></div>
             <div className="hubbuy-statement-scroll" role="region" aria-label="Movimentações da conta" tabIndex={0} aria-busy={!!statementLoading[account.id]}>
               <table><caption className="sr-only">Extrato de {account.label}. Valores em reais são bases históricas.</caption><thead><tr><th scope="col">Data</th><th scope="col">Tipo</th><th scope="col">Descrição</th><th scope="col">Valor (CNY)</th><th scope="col">Base (R$)</th><th scope="col">Saldo após</th></tr></thead><tbody>
                 {statement?.entries.map(entry => <tr key={entry.id}>
@@ -370,8 +400,8 @@ export function HubBuyAccountsPanel({ workspaceId, actorId, members, initialAcco
               </tbody></table>
             </div>
             <p className="hubbuy-statement-mobile-hint muted">Deslize a tabela para ver os valores e o saldo após.</p>
-            {statementErrors[account.id] && <div className="hubbuy-load-error" role="alert"><p>{statementErrors[account.id]}</p><Button variant="outline" size="sm" disabled={statementLoading[account.id]} onClick={() => void loadStatement(account.id, statement?.nextAfterSequence ?? undefined)}>Tentar carregar extrato</Button></div>}
-            {statement?.nextAfterSequence !== null && statement?.nextAfterSequence !== undefined && !statementErrors[account.id] && <Button size="sm" variant="outline" disabled={statementLoading[account.id]} onClick={() => void loadStatement(account.id, statement.nextAfterSequence!)}>{statementLoading[account.id] ? "Carregando…" : "Carregar mais"}</Button>}
+            {statementErrors[account.id] && <div className="hubbuy-load-error" role="alert"><p>{statementErrors[account.id]?.message}</p><Button variant="outline" size="sm" disabled={statementLoading[account.id]} onClick={() => void loadStatement(account.id, statementErrors[account.id]?.afterSequence)}>Tentar carregar extrato</Button></div>}
+            {statement?.nextAfterSequence !== null && statement?.nextAfterSequence !== undefined && !statementErrors[account.id] && <Button size="sm" variant="outline" aria-busy={statementLoading[account.id]} disabled={statementLoading[account.id]} onClick={() => void loadStatement(account.id, statement.nextAfterSequence!)}><PendingLabel pending={!!statementLoading[account.id]} label="Carregando…">Carregar mais</PendingLabel></Button>}
           </section>
         </div>;
       })() : <div className="hubbuy-no-accounts"><Coins size={28} aria-hidden="true"/><h2>Nenhuma conta HubBuy cadastrada.</h2><p className="muted">{personal ? "Adicione sua conta para acompanhar saldo e movimentações." : "Adicione a conta usada pelo grupo para acompanhar saldo e movimentações."}</p><Button variant="soft" onClick={focusCreateAccount}><Plus size={17} aria-hidden="true"/>Adicionar primeira conta</Button></div>}

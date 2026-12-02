@@ -109,9 +109,9 @@ test("personal warehouse arrival, explicit package assembly, and manual freight 
   await arrival.getByLabel("Conta HubBuy").selectOption(accountId);
   await arrival.getByLabel("Observação (opcional)").fill("Chegada pessoal conferida para montagem.");
   await arrival.getByRole("button", { name: "Confirmar chegada", exact: true }).click();
+  await page.getByRole("dialog", { name: "Detalhe do pedido", exact: true }).getByRole("button", { name: "Fechar", exact: true }).click();
   await expect(page.getByRole("button", { name: `Adicionar ${itemName} à seleção`, exact: true })).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: `Adicionar ${itemName} à seleção`, exact: true }).click();
-  await page.getByRole("button", { name: "Fechar painel", exact: true }).click();
   await page.locator(".orders-workspace-toolbar").getByRole("button", { name: "Preparar pacote", exact: true }).click();
   const panel = page.locator(".orders-desktop-panel");
   await expect(panel.getByRole("heading", { name: "Preparar pacote", exact: true })).toBeVisible();
@@ -127,13 +127,19 @@ test("personal warehouse arrival, explicit package assembly, and manual freight 
 
   await expect(page.getByRole("heading", { name: packageName, exact: true })).toBeVisible({ timeout: 45_000 });
   await expect(page.getByRole("heading", { name: "Resumo de custos", exact: true })).toBeVisible();
-  await page.getByText("Ver produtos do pacote (1)", { exact: true }).click();
+  const productsTrigger = page.getByRole("button", { name: "Ver produtos do pacote (1)", exact: true });
+  await productsTrigger.click();
+  const products = page.getByRole("dialog", { name: "Produtos do pacote" });
+  await expect(products.getByText(itemName, { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(products).toHaveCount(0);
+  await expect(productsTrigger).toBeFocused();
   await expect(page.getByText(itemName, { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator(".mobile-island a")).toHaveCount(5);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.getByRole("button", { name: "Informar frete", exact: true }).first().click();
+  await page.getByRole("button", { name: "Informar orçamento do frete", exact: true }).first().click();
   const freight = page.getByRole("dialog");
   await freight.getByLabel("Situação").selectOption("known");
   await freight.getByLabel("Valor conhecido em reais").fill("25,00");

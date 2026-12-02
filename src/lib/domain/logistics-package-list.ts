@@ -141,8 +141,12 @@ function makeActions(
   if (readyForCommands && activeReservations.length) {
     const freight = getChargeState(detail, "freight");
     const customs = getChargeState(detail, "customs");
-    if (freight.state === "pending") addAction(actions, { key: "freight:value", label: "Informar frete", kind: "cost", href: detailHref });
-    else if (freight.known && !freight.paid) addAction(actions, { key: "freight:payment", label: "Confirmar pagamento do frete", kind: "cost", href: detailHref });
+    if (pkg.stage === "preparing" && freight.paid && !pkg.contentClosedAt && activeReservations.length) {
+      addAction(actions, { key: "content:close", label: "Fechar conteúdo", kind: "logistics", href: `${detailHref}#orders-package-content-title` });
+    }
+    if (!freight.paid && detail.usesFreightFunding) addAction(actions, { key: "freight:payment", label: "Registrar pagamento à HubBuy", kind: "cost", href: `${detailHref}#pagamento-hubbuy` });
+    else if (freight.state === "pending") addAction(actions, { key: "freight:value", label: "Informar orçamento do frete", kind: "cost", href: detailHref });
+    else if (freight.known && !freight.paid) addAction(actions, { key: "freight:payment", label: "Registrar pagamento à HubBuy", kind: "cost", href: detailHref });
     if (customs.state === "pending") addAction(actions, { key: "customs:value", label: "Informar Receita", kind: "cost", href: detailHref });
     else if (customs.known && !customs.paid) addAction(actions, { key: "customs:payment", label: "Confirmar pagamento da Receita", kind: "cost", href: detailHref });
   }

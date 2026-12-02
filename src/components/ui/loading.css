@@ -1,0 +1,74 @@
+:root {
+  --loading-reveal-delay: 150ms;
+  --loading-reveal-duration: 150ms;
+  --loading-pulse-duration: 1.4s;
+  --loading-spin-duration: .8s;
+}
+
+.loading-status {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  color: var(--muted);
+  font-size: .8125rem;
+}
+
+.loading-refresh { animation: loading-fade-in var(--loading-reveal-duration) ease-out var(--loading-reveal-delay) both; }
+.loading-skeleton {
+  display: block;
+  max-inline-size: 100%;
+  border-radius: .375rem;
+  background: var(--surface-muted);
+  animation: loading-pulse var(--loading-pulse-duration) ease-in-out infinite alternate;
+}
+
+.loading-line { inline-size: 4rem; block-size: .625rem; }
+.loading-line-wide { inline-size: 9rem; }
+.loading-count { inline-size: .75em; block-size: .75em; }
+.loading-control { min-inline-size: 0; min-block-size: 2.75rem; }
+
+.loading-indicator {
+  inline-size: .875rem;
+  block-size: .875rem;
+  flex: 0 0 .875rem;
+  border: 2px solid var(--border);
+  border-block-start-color: var(--primary);
+  border-radius: 50%;
+  animation: loading-spin var(--loading-spin-duration) linear infinite;
+}
+
+.loading-app {
+  display: grid;
+  min-block-size: 100dvh;
+  place-items: center;
+}
+
+.loading-app-mark {
+  color: var(--primary);
+  opacity: 0;
+  animation: loading-fade-in var(--loading-reveal-duration) ease-out var(--loading-reveal-delay) both;
+}
+
+.loading-action {
+  display: inline-grid;
+  place-items: center;
+}
+
+.loading-action > span { grid-area: 1 / 1; }
+.loading-action[data-pending] .loading-action-idle { opacity: 0; }
+.loading-action:not([data-pending]) .loading-action-pending { visibility: hidden; }
+
+.loading-progress {
+  inline-size: 100%;
+  accent-color: var(--primary);
+}
+
+@keyframes loading-pulse { to { opacity: .6; } }
+@keyframes loading-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes loading-spin { to { transform: rotate(1turn); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-skeleton, .loading-indicator { animation: none; }
+  .loading-app-mark, .loading-refresh { animation-timing-function: steps(1, jump-start); }
+  .loading-progress:indeterminate { appearance: none; block-size: .625rem; background: var(--surface-muted); border: 0; border-radius: 999px; }
+}

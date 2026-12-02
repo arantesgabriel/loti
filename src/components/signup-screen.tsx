@@ -1,16 +1,21 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bookmark, Eye, EyeOff, LockKeyhole } from "lucide-react";
 import { LoginStoriesCarousel } from "@/components/login/login-stories-carousel";
 import { Button } from "@/components/ui/button";
+import { PendingLabel } from "@/components/ui/loading";
 
 export function SignupScreen({ referralToken }: { referralToken: string }) {
   const [busy, setBusy] = useState(false), [show, setShow] = useState(false);
+  const submitting = useRef(false);
   const [error, setError] = useState(""), [email, setEmail] = useState(""), [sent, setSent] = useState(false), [resent, setResent] = useState(false), [cooldown, setCooldown] = useState(0);
   useEffect(() => { if (!cooldown) return; const timer = window.setTimeout(() => setCooldown(value => Math.max(0, value - 1)), 1000); return () => window.clearTimeout(timer); }, [cooldown]);
   async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setError(""); setBusy(true);
+    event.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
+    setError(""); setBusy(true);
     const form = new FormData(event.currentTarget);
     const values = Object.fromEntries(form.entries());
     try {
@@ -19,9 +24,11 @@ export function SignupScreen({ referralToken }: { referralToken: string }) {
       if (!response.ok) { setError(result.error ?? "Não foi possível concluir o cadastro. Confira os dados e tente novamente."); return; }
       setEmail(String(values.email ?? "").trim().toLowerCase()); setSent(true); setCooldown(60);
     } catch { setError("Não foi possível conectar. Tente novamente."); }
-    finally { setBusy(false); }
+    finally { submitting.current = false; setBusy(false); }
   }
   async function resend() {
+    if (submitting.current || cooldown > 0) return;
+    submitting.current = true;
     setBusy(true); setError("");
     try {
       const response = await fetch("/api/activation/resend", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email }) });
@@ -30,7 +37,7 @@ export function SignupScreen({ referralToken }: { referralToken: string }) {
       if (!response.ok) setError(result.error ?? "Aguarde um pouco antes de tentar novamente.");
       else setResent(true);
     } catch { setError("Não foi possível conectar. Tente novamente."); }
-    finally { setBusy(false); }
+    finally { submitting.current = false; setBusy(false); }
   }
   return <main className={`login-page signup-page${sent ? " signup-sent" : ""}`}>
     <div className="login-layout">
@@ -44,7 +51,7 @@ export function SignupScreen({ referralToken }: { referralToken: string }) {
             {resent && <p className="signup-status" role="status">Se a conta ainda precisar de confirmação, um novo email será enviado.</p>}
             {error && <p className="error" role="alert">{error}</p>}
             <div className="signup-confirmation-actions">
-              <Button onClick={resend} disabled={busy || cooldown > 0}>{busy ? "Aguarde…" : cooldown > 0 ? `Reenviar em ${cooldown}s` : "Reenviar confirmação"}</Button>
+              <Button onClick={resend} aria-busy={busy} disabled={busy || cooldown > 0}><PendingLabel pending={busy} label="Reenviando…">{cooldown > 0 ? `Reenviar em ${cooldown}s` : "Reenviar confirmação"}</PendingLabel></Button>
               <Button asChild variant="outline"><Link href="/login">Ir para o login</Link></Button>
             </div>
             <p className="login-note muted"><LockKeyhole size={14} aria-hidden="true"/><span>O link expira em 30 minutos. Você poderá entrar no seu espaço pessoal após confirmar.</span></p>
@@ -60,7 +67,7 @@ export function SignupScreen({ referralToken }: { referralToken: string }) {
               <div className="login-field login-password-field"><div className="login-password-heading"><label htmlFor="signup-password">Senha</label></div><div className="login-password-control"><input id="signup-password" name="password" type={show ? "text" : "password"} autoComplete="new-password" required minLength={12} maxLength={128} aria-describedby="signup-password-help" disabled={busy}/><button className="login-password-toggle" type="button" aria-label={show ? "Ocultar senhas" : "Mostrar senhas"} aria-pressed={show} onClick={() => setShow(value => !value)}>{show ? <EyeOff size={18} aria-hidden="true"/> : <Eye size={18} aria-hidden="true"/>}</button></div><small className="signup-field-help" id="signup-password-help">Use de 12 a 128 caracteres.</small></div>
               <div className="login-field"><label htmlFor="signup-confirm-password">Confirmar senha</label><input id="signup-confirm-password" name="confirmPassword" type={show ? "text" : "password"} autoComplete="new-password" required minLength={12} maxLength={128} disabled={busy}/></div>
               {error && <p className="error" role="alert">{error}</p>}
-              <Button type="submit" disabled={busy}>{busy ? "Criando sua conta…" : "Criar conta"}</Button>
+              <Button type="submit" aria-busy={busy} disabled={busy}><PendingLabel pending={busy} label="Criando conta…">Criar conta</PendingLabel></Button>
             </form>
             <p className="signup-switch muted">Já tem uma conta? <Link href="/login">Entrar</Link></p>
             <p className="login-note muted"><LockKeyhole size={14} aria-hidden="true"/><span>Seu email precisa ser confirmado antes de acessar o Loti.</span></p>

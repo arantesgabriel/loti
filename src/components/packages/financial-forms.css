@@ -26,3 +26,11 @@
 .financial-history>li{padding-block:10px;border-bottom:1px solid var(--border)}
 .financial-actions{display:flex;gap:10px;flex-wrap:wrap}
 @media(max-width:480px){.financial-fields{grid-template-columns:1fr}.financial-review dl>div{gap:10px}.financial-claims>li{align-items:flex-start;flex-direction:column}.financial-form .form-actions{flex-wrap:wrap}.financial-form .form-actions>button{flex:1}}
+
+.financial-claims .financial-claim-body{flex:1;overflow-wrap:anywhere}
+.financial-claim-amounts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:8px 0;font-variant-numeric:tabular-nums}
+.financial-claim-amounts dd{margin:0;font-weight:600}
+.financial-section a,.financial-sheet summary{ text-decoration:underline;text-underline-offset:3px }
+.financial-sheet :is(select,button),.financial-section button{max-width:100%}
+.financial-section button{white-space:normal;height:auto;min-height:32px}
+@media(max-width:480px){.financial-claim-amounts{grid-template-columns:1fr}.financial-claim-amounts>div{display:flex;justify-content:space-between;gap:10px}}

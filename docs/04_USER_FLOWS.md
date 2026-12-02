@@ -66,7 +66,7 @@ Never hard-block.
 
 ## 4. View favorites
 
-`Favorites → Todos or Meus → list/cards`
+`Favorites → Todos, Meus or a participant → adaptive cards`
 
 Default sort: newest first. Both modes use small decorative category markers; name, variation, price, owner, platform and actions dominate. Cards have no large image header.
 

@@ -12,18 +12,17 @@ test("ownership, single input focus border and aligned prices", async ({ page })
   await page.locator(".favorite-person").first().click();
   expect(await page.getByTestId("favorite").count()).toBeGreaterThan(0);
   for (const row of await page.getByTestId("favorite").all()) {
-    await expect(row.locator(".owner")).toContainText("De ");
+    await expect(row.locator(".favorite-owner-name")).toContainText("De ");
     await expect(row).not.toContainText("Seu favorito");
   }
   await page.getByRole("button", { name: /^Todos / }).click();
-  await page.getByRole("button", { name: "Lista", exact: true }).click();
   for (const row of await page.getByTestId("favorite").all()) {
     const price = await row.locator(".favorite-price").boundingBox();
-    const info = await row.locator(".favorite-info").boundingBox();
+    const info = await row.locator(".favorite-card-heading").boundingBox();
     expect(Math.abs(price!.y + price!.height / 2 - info!.y - info!.height / 2)).toBeLessThan(2);
   }
   await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 6000 });
-  await page.screenshot({ path: "artifacts/qa/favorites-list-desktop.png", fullPage: true });
+  await page.screenshot({ path: "artifacts/qa/favorites-adaptive-desktop.png", fullPage: true });
   await page.getByRole("button", { name: "Novo favorito", exact: true }).click();
   const field = page.getByLabel("Link do produto");
   await expect(field).toBeFocused();

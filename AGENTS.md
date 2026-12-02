@@ -63,7 +63,7 @@ Do **not** revive discarded architecture decisions such as Supabase, Neon, Postg
 - Active purchases are collaborative.
 - Finalized purchases are immutable/read-only.
 - Purchase items are snapshots; editing/deleting a favorite must never mutate historical purchase data.
-- Favorites support **List** and **Cards** views; preference persists per user.
+- Favorites use one compact adaptive card. Keep legacy per-user view values readable for compatibility.
 - Never use large product images, real product thumbnails, or generic 3D product renders inside operational product cards/lists. Favorites, Purchase, History and item drawers use small functional category markers. The only later operational-photo exception is the explicitly gated QC Phase 3 defined in `docs/24_HUBBUY_QC_IMPORT_PLAN.md`: after a separate explicit authorization, a persisted QC cover/preview may appear only on the approved product cost lines/cards in Pacotes e custos. Until that authorization, keep the current QC gallery-only presentation; do not prepare hidden layout, flags, or image slots for Phase 3. Visor-inspired soft 3D/pastel illustrations remain for sparse editorial/branding surfaces such as login, empty states, collection covers and marketing. No new editorial surfaces are required by this rule.
 - Persist category keys in the existing `visual_key` fields, including independent purchase snapshots. Use `resolveProductCategory()` and the internal SVG marker library; do not restore the removed product render assets.
 - The login page is an editorial surface: a central Loti box/symbol with community avatars and shopping/favorite objects orbiting in multiple subtle motion layers. Preserve form simplicity, accessibility and the static reduced-motion fallback. Do not replace this direction with a static centered login card, ecommerce hero, mascot, video background or heavy 3D/WebGL scene. See `docs/17_LOGIN_ORBITAL_MOTION.md`.
@@ -77,6 +77,8 @@ Do **not** revive discarded architecture decisions such as Supabase, Neon, Postg
 The approved mockups were generated before the final product name was chosen and still display **“Importa”**. Treat that word as a placeholder only. The implementation must display **Loti** everywhere.
 
 ## Execution style
+
+Use the shared loading primitives and the rules in `docs/LOADING_STATES.md` for new asynchronous UI. Preserve ready content during revalidation, use contextual feedback for writes, and report progress only from measured work.
 
 ### Commit messages
 
