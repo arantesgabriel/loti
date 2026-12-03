@@ -69,6 +69,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
+    outputs:
+      preview_url: ${{ steps.staged.outputs.url }}
+      deployment_id: ${{ steps.inspected.outputs.id }}
+
     environment:
       name: ${{ github.ref_name == 'main' && 'Production' || 'Development' }}
 
@@ -166,6 +170,9 @@ jobs:
           else
             URL=$(vercel deploy \
               --yes \
+              --meta "lotiCommitSha=$GITHUB_SHA" \
+              --meta "lotiBranch=dev" \
+              --meta "lotiRunId=$GITHUB_RUN_ID" \
               --token="$VERCEL_TOKEN")
           fi
 
@@ -199,9 +206,13 @@ jobs:
           DEPLOYMENT_ID=$(jq -r \
             --arg project "$VERCEL_PROJECT_ID" \
             --arg target "$EXPECTED_TARGET" \
+            --arg host "$HOST" \
+            --arg sha "$GITHUB_SHA" \
+            --arg run "$GITHUB_RUN_ID" \
             'if .projectId == $project and .readyState == "READY" and
                 ($target != "production" or .target == "production") and
-                ($target != "preview" or .target != "production")
+                ($target != "preview" or (.target != "production" and .url == $host and
+                  .meta.lotiCommitSha == $sha and .meta.lotiBranch == "dev" and .meta.lotiRunId == $run))
              then (.id // .uid // empty) else empty end' <<< "$DATA")
 
           if [[ -z "$DEPLOYMENT_ID" ]]; then
@@ -272,3 +283,39 @@ jobs:
             echo "Deployment: $DEPLOY_URL"
             echo "Confira a conclusão da promoção no dashboard Vercel."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  qa_preview:
+    name: Validar acesso ao Preview para QA
+    needs: deploy
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: Development
+    env:
+      DEPLOY_URL: ${{ needs.deploy.outputs.preview_url }}
+      DEPLOYMENT_ID: ${{ needs.deploy.outputs.deployment_id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Instalar dependências
+        run: npm ci
+      - name: Instalar Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Validar proteção e navegação
+        env:
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: node scripts/qa-preview-smoke.mjs
+      - name: Gerar contrato sem credenciais
+        run: node scripts/qa-preview-manifest.mjs
+      - name: Disponibilizar deployment ao Client Agent local
+        uses: actions/upload-artifact@v4
+        with:
+          name: loti-qa-preview-${{ github.run_id }}-${{ github.run_attempt }}
+          path: qa-preview.json
+          if-no-files-found: error
+          retention-days: 7
