@@ -6,6 +6,7 @@ import { authClient } from "@/lib/auth/client";
 import { profileNameSchema } from "@/lib/auth/profile-validation";
 import { useWorkspace } from "@/components/workspace-provider";
 import { Button } from "@/components/ui/button";
+import { PendingLabel } from "@/components/ui/loading";
 
 type Fields = { name: string };
 export function ProfileNameForm({ pending, onPendingChange, onDirtyChange }: { pending: boolean; onPendingChange: (value: boolean) => void; onDirtyChange: (value: boolean) => void }) {
@@ -49,8 +50,8 @@ export function ProfileNameForm({ pending, onPendingChange, onDirtyChange }: { p
         {...register("name", { validate: value => profileNameSchema.safeParse({ name: value }).success || "Informe de 1 a 200 caracteres." })} />
       {errors.name && <p className="error" id="profile-full-name-error" role="alert">{errors.name.message}</p>}
       {message && <p className={message.startsWith("Não foi") || message.startsWith("Muitas") ? "error" : "profile-success"} role={message.startsWith("Não foi") || message.startsWith("Muitas") ? "alert" : "status"}>{message}</p>}
-      <Button type="submit" disabled={pending || isSubmitting || !profileNameSchema.safeParse({ name: currentName }).success}>
-        {isSubmitting ? "Salvando…" : "Salvar alterações"}
+      <Button type="submit" aria-busy={isSubmitting} disabled={pending || isSubmitting || !profileNameSchema.safeParse({ name: currentName }).success}>
+        <PendingLabel pending={isSubmitting} label="Salvando…">Salvar alterações</PendingLabel>
       </Button>
   </form>;
 }

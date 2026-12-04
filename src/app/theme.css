@@ -132,8 +132,8 @@
 .theme-option input:checked + span { border-color: var(--primary-ink); background: var(--primary-soft); color: var(--primary-ink); }
 .theme-option input:focus-visible + span { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 
-/* Sonner has its own theme boundary; align its dark palette with the app. */
-:root [data-sonner-toaster][data-sonner-theme="dark"] {
+/* Sonner has its own theme boundary; both palettes use the verified app tokens. */
+:root [data-sonner-toaster][data-sonner-theme] {
     --normal-bg: var(--surface);
     --normal-text: var(--foreground);
     --normal-border: var(--border);

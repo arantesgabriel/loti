@@ -95,16 +95,14 @@ Editorial community-orbit scene + private login form. At desktop width, scene is
 Hierarchy:
 
 1. page title + add favorite action;
-2. `Todos` / `Meus` segmented control;
-3. compact member cards on the same row for browsing other people's favorites;
-4. search;
-5. compact filters;
-6. list/card view toggle;
-7. collection navigation/filter;
-8. favorite content.
+2. `Todos`, `Meus` and participant chips;
+3. selected scope and matching product count;
+4. search and filters;
+5. collection navigation;
+6. adaptive favorite cards.
 
-Show one segmented control for `Todos` / `Meus` beside individual cards for other members. Use functional icons and a shared neutral background for the segmented control; member cards show their avatar, complete display name and favorite count. Selecting any option filters the list and smoothly moves its full fill to the active option. Allow horizontal scrolling on narrow screens and honor reduced-motion preferences. Do not show a separate `Outras pessoas` segment.
-On mobile, place the new-favorite action in a floating plus button at the lower right and give the horizontal people rail a brief one-time scroll cue.
+Use icons for `Todos` and `Meus`. Show each participant's avatar, compact name and favorite count in one chip. Highlight the selected option and allow horizontal scrolling when the chips exceed the available width.
+On mobile, place the new-favorite action in a floating plus button at the lower right with the smaller help button immediately above it.
 
 ### Favorite card/list item shows
 

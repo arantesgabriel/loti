@@ -46,8 +46,8 @@
 - on mobile, the new-favorite action is a lower-right floating plus; the horizontal people rail gives a brief scroll cue and suppresses it for reduced motion;
 - search covers name/variant/notes;
 - filters combine correctly;
-- list and cards both work;
-- selected view mode persists after reload/new session;
+- adaptive cards keep product identity, price and permitted actions usable at narrow and wide viewport sizes;
+- the same adaptive layout loads for accounts with either stored view preference;
 - external link opens original stored URL;
 - category always resolves to a small neutral vector marker/generic fallback;
 - name, variation and price dominate; Cards have no large image header;

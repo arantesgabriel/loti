@@ -1,9 +1,9 @@
 "use client";
 
-import { LoadingState } from "@/components/ui/loading-state";
+import { LoadingStatus, Skeleton } from "@/components/ui/loading";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MoreHorizontal } from "lucide-react";
 import { ProductCategoryMarker } from "@/components/product-category-icons";
 import { QcGalleryButton } from "@/components/qc/qc-components";
@@ -18,6 +18,8 @@ import { OrderDetailPanel } from "./order-detail-panel";
 import { useInvalidateLogistics } from "./logistics-query";
 import { useWorkspace } from "@/components/workspace-provider";
 import "./orders.css";
+import "./package-detail-workspace.css";
+import { AnimatedPackageAmount, PackageConsultations } from "@/components/packages/package-detail-presentation";
 import "@/components/packages/product-costs.css";
 import { FreightFinancePanel } from "@/components/packages/freight-finance-panel";
 
@@ -224,10 +226,18 @@ export function LogisticsPackageDetail({
   const [actionsOpen, setActionsOpen] = useState(false);
   const [allocationsOpen, setAllocationsOpen] = useState(false);
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
+  const [contentOpen, setContentOpen] = useState(false);
+  const contentTrigger = useRef<HTMLButtonElement>(null);
+  const productTrigger = useRef<HTMLButtonElement | null>(null);
+  const backToProducts = useRef<HTMLButtonElement>(null);
   const [productDetailId, setProductDetailId] = useState<string | null>(null);
   const [stageDialogOpen, setStageDialogOpen] = useState(false);
   const [selectedLogisticsStage, setSelectedLogisticsStage] = useState<LogisticsStage>("preparing");
   const [regressionConfirmed, setRegressionConfirmed] = useState(false);
+
+  useEffect(() => {
+    if (contentOpen && productDetailId) backToProducts.current?.focus();
+  }, [contentOpen, productDetailId]);
 
   useEffect(() => registerWorkspaceDraft("logistics-package-editor", action !== null || stageDialogOpen), [registerWorkspaceDraft, action, stageDialogOpen]);
 
@@ -352,6 +362,14 @@ export function LogisticsPackageDetail({
     setAction(null);
     setError("");
     await load();
+    if (action === "close_content" && !actionsOpen) {
+      requestAnimationFrame(() => {
+        const next = document.querySelector<HTMLElement>("#settlement-review:not(:disabled), #freight-record:not(:disabled)")
+          ?? document.getElementById(freightPaid ? "acerto-frete" : "pagamento-hubbuy")
+          ?? document.getElementById("orders-package-content-title");
+        next?.focus();
+      });
+    }
   }
 
   async function submitLogisticsStage(form: FormData) {
@@ -421,9 +439,26 @@ export function LogisticsPackageDetail({
 
   if (!data) {
     return (
-      <div className="orders-package-detail orders-package-detail--loading">
+      <div className="orders-package-detail orders-package-detail--loading package-detail-workspace">
         <Link className="orders-package-detail-back" href={returnTo}>‹ Voltar aos pacotes</Link>
-        {error ? <p role="alert">{error}</p> : <LoadingState label="Carregando pacote…" rows={3} />}
+        {error ? <div>
+          <p role="alert">{error}</p>
+          <Button type="button" variant="outline" onClick={() => { setError(""); void load(); }}>Tentar novamente</Button>
+        </div> : <>
+          <LoadingStatus className="sr-only">Carregando pacote…</LoadingStatus>
+          <div className="package-overview-skeleton" aria-busy="true">
+            <Skeleton className="package-overview-skeleton-title" />
+            <Skeleton className="package-overview-skeleton-tracker" />
+            <div className="package-overview-grid">
+              <div className="package-overview-steps">
+                <Skeleton className="package-overview-skeleton-step" />
+                <Skeleton className="package-overview-skeleton-step" />
+                <Skeleton className="package-overview-skeleton-step" />
+              </div>
+              <Skeleton className="package-overview-skeleton-summary" />
+            </div>
+          </div>
+        </>}
       </div>
     );
   }
@@ -502,12 +537,6 @@ export function LogisticsPackageDetail({
     : financePending
       ? "Pendente"
       : "Sem pendências";
-  const freightSummary = freight === null || fee === null
-    ? "sem valor informado"
-    : formatMoney(freight + fee);
-  const customsSummary = customs === null
-    ? "sem valor informado"
-    : formatMoney(customs) + " (cobrança independente)";
   const financialTotal = (inherited ?? 0) + (freight ?? 0) + (fee ?? 0) + (customs ?? 0);
   const packageItems = [...new Set(data.reservations.map((reservation) => reservation.costItemId))]
     .map((costItemId) => {
@@ -531,74 +560,85 @@ export function LogisticsPackageDetail({
     : recordChargeAvailable && freightPaid && !data.usesFreightFunding
       ? "correct_freight"
       : null;
-  const freightActionLabel = freightAction === "correct_freight" ? "Corrigir frete" : "Informar frete";
+  const freightActionLabel = freightAction === "correct_freight" ? "Corrigir orçamento do frete" : "Informar orçamento do frete";
   const canCloseFinancial = contentClosed && freightPaid && customsResolved;
   const canDispatch = pkg.reviewState === "confirmed" && contentClosed && freightPaid && data.inPackage;
-  const mobileCostParts = [
-    freight === null ? "Frete" : null,
-    fee === null ? "taxa" : null,
-    customs === null ? "Receita" : null,
-  ].filter((part): part is string => part !== null);
-  const mobileCostNote = mobileCostParts.length
-    ? `${mobileCostParts.length > 1
-      ? mobileCostParts.slice(0, -1).join(", ") + " e " + mobileCostParts.at(-1)
-      : mobileCostParts[0]} sem valor informado`
-    : freightPaymentPending || customsPaymentPending
-      ? [freightPaymentPending ? "pagamento do frete" : null, customsPaymentPending ? "pagamento da Receita" : null]
-        .filter((part): part is string => part !== null)
-        .join(" · ") + " pendente"
-      : pkg.financialClosedAt ? "Custos encerrados" : "Valores e pagamentos conferidos";
-  const logisticsProgressLabel = pkg.stage === "preparing"
-    ? "Preparando para envio"
-    : pkg.stage === "sent" ? "A caminho" : "Recebido";
-  const mobileLogisticsSummary = pkg.stage === "preparing"
+  const logisticsSummary = pkg.stage === "preparing"
     ? `${data.unitCount} ${data.unitCount === 1 ? "unidade aguardando envio" : "unidades aguardando envio"}`
     : pkg.stage === "sent"
       ? `${data.unitCount} ${data.unitCount === 1 ? "unidade a caminho" : "unidades a caminho"}`
       : `${data.unitCount} ${data.unitCount === 1 ? "unidade recebida" : "unidades recebidas"}`;
-  const mobileContentSummary = packageItems.length
+  const contentSummary = packageItems.length
     ? `${packageItems.length} ${packageItems.length === 1 ? "produto vinculado" : "produtos vinculados"} ao pacote`
     : "Nenhum produto vinculado ao pacote";
-  const mobileFinanceChecks = [
+  const financeChecks = [
     freight === null || fee === null ? "Frete, taxa" : null,
     customs === null ? "Receita" : null,
   ].filter((part): part is string => part !== null);
-  const mobileFinancePayments = [
-    freightPaymentPending ? "frete não pago" : null,
-    customsPaymentPending ? "Receita não paga" : null,
+  const financePayments = [
+    freightPaymentPending ? "Pagamento do Frete Brasil pendente" : null,
+    customsPaymentPending ? "Pagamento da Receita pendente" : null,
   ].filter((part): part is string => part !== null);
-  const mobileFinanceSummary = [
-    mobileFinanceChecks.length ? `${mobileFinanceChecks.join(" e ")} sem valor informado` : null,
-    ...mobileFinancePayments,
+  const financeSummary = [
+    financeChecks.length ? `${financeChecks.join(" e ")} sem valor informado` : null,
+    ...financePayments,
   ].filter((part): part is string => part !== null).join(" · ") || "Custos e pagamentos conferidos";
 
+  const packageHistory = (
+    <div className="orders-package-history-list">
+      {data.events.map((event) => {
+        const after = eventRecord(event.after);
+        const command = eventRecord(after.command);
+        const chargeChange = ["pay_charge", "record_charge", "correct_charge"].includes(event.action);
+        const previousStage = eventStage(event.before);
+        const nextStage = eventStage(event.after);
+        const stageChanged = previousStage && nextStage && previousStage !== nextStage;
+        return (
+          <article className="orders-package-history-entry" key={event.id}>
+            <div className="orders-package-history-entry-heading">
+              <strong>{chargeChange
+                ? packageChargeEventLabel(event.action, command.charge)
+                : eventLabels[event.action] ?? event.action}</strong>
+              <span>{formatRecordedAt(event.createdAt)} · {personName(event.actorId)}</span>
+            </div>
+            {stageChanged && (
+              <p>Etapa logística: {previousStage} → {nextStage}</p>
+            )}
+            {chargeChange && packageChargeEventDetails(event.before, event.after).map((detail) => (
+              <p key={detail}>{detail}</p>
+            ))}
+            {event.reason && <p>{event.reason}</p>}
+          </article>
+        );
+      })}
+      {data.manifests.map((manifest) => (
+        <article className="orders-package-history-entry" key={manifest.id}>
+          <div className="orders-package-history-entry-heading">
+            <strong>Manifesto · versão {manifest.revision}</strong>
+            <span>{formatRecordedAt(manifest.createdAt)} · {personName(manifest.createdBy)}</span>
+          </div>
+        </article>
+      ))}
+      {!data.events.length && !data.manifests.length && (
+        <p>Nenhuma movimentação ou versão registrada.</p>
+      )}
+    </div>
+  );
+
   return (
-    <div className="orders-package-detail">
+    <div className="orders-package-detail package-detail-workspace">
       <Link className="orders-package-detail-back" href={returnTo}>‹ Voltar aos pacotes</Link>
       <header className="orders-package-detail-header">
         <div>
           <h1>{pkg.name}</h1>
-          <p className="orders-package-detail-subtitle-desktop">
+          <p className="package-detail-subtitle">
             {data.unitCount} {data.unitCount === 1 ? "unidade" : "unidades"}
             {" · "}
             {contentClosed ? "conteúdo fechado" : "conteúdo em montagem"}
             {" · "}
             {logisticsStage.toLocaleLowerCase("pt-BR")}
           </p>
-          <p className="orders-package-detail-subtitle-mobile">
-            {data.unitCount} {data.unitCount === 1 ? "unidade" : "unidades"}
-            {" · "}
-            {contentClosed ? "conteúdo fechado" : "conteúdo em montagem"}
-          </p>
         </div>
-        {recordFreightAvailable && (
-          <Button
-            className="orders-package-header-action"
-            onClick={() => setAction("record_freight")}
-          >
-            Informar frete
-          </Button>
-        )}
         {freightAction && <Button
           type="button"
           variant="outline"
@@ -649,56 +689,83 @@ export function LogisticsPackageDetail({
             </div>
           ))}
         </div>
-        <div className="orders-package-mobile-tracker">
-          <div className="orders-package-mobile-tracker-heading">
-            <h2>Etapa logística</h2>
-            <span>{stageIndex + 1} de 3</span>
-          </div>
-          <p>{logisticsProgressLabel}</p>
-          <div className="orders-package-mobile-tracker-bars">
-            {[0, 1, 2].map((index) => (
-              <span
-                key={index}
-                className={index <= stageIndex ? "is-active" : index === stageIndex + 1 ? "is-progressing" : undefined}
-              />
-            ))}
-          </div>
-          <div className="orders-package-mobile-tracker-labels">
-            <span>Preparando</span><span>A caminho</span><span>Recebido</span>
-          </div>
-        </div>
       </section>
 
-      <div className="orders-package-detail-grid">
-        <aside className="orders-package-cost-card" aria-labelledby="orders-package-cost-title">
-          <div className="orders-package-cost-title-row">
-            <h2 id="orders-package-cost-title">Resumo de custos</h2>
-            <button
-              type="button"
-              className="orders-package-text-action orders-package-allocation-toggle"
-              aria-haspopup="dialog"
-              onClick={() => setAllocationsOpen(true)}
-            >
-              <span className="orders-package-allocation-desktop">Rateios por participante ›</span>
-              <span className="orders-package-allocation-mobile">
-                Ver rateios ›
+      <div className="package-overview-grid">
+        <div className="package-overview-steps" role="group" aria-label="Etapas do pacote">
+          <section className="orders-package-step-card" aria-labelledby="orders-package-logistics-title">
+            <div className="orders-package-step-header">
+              <span className="orders-package-step-number" aria-hidden="true">1</span>
+              <h2 id="orders-package-logistics-title">Logística</h2>
+              <span className={"orders-package-step-status " + "is-" + pkg.stage}>
+                {logisticsStage}
               </span>
-            </button>
-          </div>
-          <p className="orders-package-cost-state">
-            {finalKnown ? "Total conhecido" : "Parcial conhecido"}
-          </p>
-          <p className="orders-package-cost-total">{formatMoney(financialTotal)}</p>
-          <div className="orders-package-cost-mobile-total">
-            <p className="orders-package-cost-total">{formatMoney(financialTotal)}</p>
-            <span>{finalKnown ? "total conhecido" : "parcial conhecido"}</span>
-          </div>
-          <p className="orders-package-cost-final">
-            {finalKnown ? "Custos finais disponíveis." : "Custo final ainda indisponível."}
-          </p>
-          <span className="orders-package-cost-mobile-divider" aria-hidden="true" />
-          <p className="orders-package-cost-mobile-note" aria-label={mobileCostNote}>{mobileCostNote}</p>
+            </div>
+            <div className="orders-package-step-body">
+              <p className="orders-package-step-summary">
+                {logisticsSummary}
+              </p>
+              {pkg.reviewState === "confirmed" && (
+                <button
+                  type="button"
+                  className="orders-package-step-link"
+                  onClick={openLogisticsStageDialog}
+                >
+                  Atualizar etapa
+                </button>
+              )}
+            </div>
+          </section>
 
+          <section className="orders-package-step-card" aria-labelledby="orders-package-content-title">
+            <div className="orders-package-step-header">
+              <span className="orders-package-step-number" aria-hidden="true">2</span>
+              <h2 id="orders-package-content-title" tabIndex={-1}>Conteúdo</h2>
+              <span className={"orders-package-step-status " + (contentClosed ? "is-closed" : "is-preparing")}>
+                {contentClosed ? "Fechado" : "Em montagem"}
+              </span>
+            </div>
+            <div className="orders-package-step-body">
+              <p className="orders-package-step-summary">
+                {contentSummary}
+              </p>
+              {editable && mounting && data.reservations.length > 0 && (
+                <Button id="package-close-content" size="sm" variant={freightPaid ? "default" : "outline"} onClick={() => setAction("close_content")}>Fechar conteúdo</Button>
+              )}
+              {packageItems.length > 0 && (
+                <button ref={contentTrigger} type="button" className="orders-package-step-link"
+                  aria-haspopup="dialog" onClick={() => setContentOpen(true)}>
+                  Ver produtos do pacote ({packageItems.length})
+                </button>
+              )}
+            </div>
+          </section>
+
+          <section className="orders-package-step-card" aria-labelledby="orders-package-financial-title">
+            <div className="orders-package-step-header">
+              <span className="orders-package-step-number" aria-hidden="true">3</span>
+              <h2 id="orders-package-financial-title">Financeiro</h2>
+              <span className={"orders-package-step-status " + (financePending ? "is-pending" : "is-closed")}>
+                {financeStatus}
+              </span>
+            </div>
+            <div className="orders-package-step-body">
+              <p className="orders-package-step-summary">
+                {financeSummary}
+              </p>
+              <button type="button" className="orders-package-step-link" aria-haspopup="dialog" onClick={() => setActionsOpen(true)}>
+                {financePending ? "Ver pendências" : "Ver ações do pacote"}
+              </button>
+            </div>
+          </section>
+        </div>
+        <aside className="orders-package-cost-card" aria-labelledby="orders-package-cost-title">
+          <h2 id="orders-package-cost-title">Resumo de custos</h2>
+          <p className="orders-package-cost-state">{finalKnown ? "Custo final" : "Parcial conhecido"}</p>
+          <p className="orders-package-cost-total">
+            <AnimatedPackageAmount minor={[inherited, freight, fee, customs].some(value => value != null) ? financialTotal : null} format={formatMoney} />
+          </p>
+          {!finalKnown && <p className="orders-package-cost-final">Custo final ainda indisponível.</p>}
           <dl className="orders-package-cost-rows">
             <div>
               <dt>Itens herdados</dt>
@@ -731,141 +798,25 @@ export function LogisticsPackageDetail({
           </p>
           {recordFreightAvailable && (
             <Button
+              variant="outline"
               className="orders-package-summary-cta"
               onClick={() => setAction("record_freight")}
             >
-              Informar frete
+              Informar orçamento do frete
             </Button>
           )}
+          <footer className="package-cost-footer">
+            <button type="button" className="orders-package-text-action" aria-haspopup="dialog" onClick={() => setAllocationsOpen(true)}>
+              Rateios por participante <span aria-hidden="true">›</span>
+            </button>
+          </footer>
         </aside>
-
-        <div className="orders-package-step-list" role="group" aria-label="Etapas do pacote">
-          <h2 className="orders-package-step-list-heading">Etapas do pacote</h2>
-          <div className="orders-package-step-cards">
-          <section className="orders-package-step-card" aria-labelledby="orders-package-logistics-title">
-            <div className="orders-package-step-header">
-              <span className="orders-package-step-number" aria-hidden="true">1</span>
-              <h2 id="orders-package-logistics-title">Logística</h2>
-              <span className={"orders-package-step-status " + "is-" + pkg.stage}>
-                {logisticsStage}
-              </span>
-            </div>
-            <div className="orders-package-step-body">
-              <p className="orders-package-step-summary">
-                <span className="orders-package-step-summary-desktop">
-                  {logisticsStage} · {data.unitCount} {data.unitCount === 1 ? "unidade" : "unidades"} no pacote
-                </span>
-                <span className="orders-package-step-summary-mobile">{mobileLogisticsSummary}</span>
-              </p>
-              <p className="orders-package-step-description">
-                Movimentação independente do conteúdo e dos pagamentos.
-              </p>
-              {pkg.reviewState === "confirmed" && (
-                <button
-                  type="button"
-                  className="orders-package-step-link"
-                  onClick={openLogisticsStageDialog}
-                >
-                  Atualizar etapa <span aria-hidden="true">→</span>
-                </button>
-              )}
-            </div>
-          </section>
-
-          <section className="orders-package-step-card" aria-labelledby="orders-package-content-title">
-            <div className="orders-package-step-header">
-              <span className="orders-package-step-number" aria-hidden="true">2</span>
-              <h2 id="orders-package-content-title">Conteúdo</h2>
-              <span className={"orders-package-step-status " + (contentClosed ? "is-closed" : "is-preparing")}>
-                {contentClosed ? "Fechado" : "Em montagem"}
-              </span>
-            </div>
-            <div className="orders-package-step-body">
-              <p className="orders-package-step-summary">
-                <span className="orders-package-step-summary-desktop">
-                  {data.unitCount} {data.unitCount === 1 ? "unidade" : "unidades"} · conteúdo {contentClosed ? "fechado" : "em montagem"}
-                </span>
-                <span className="orders-package-step-summary-mobile">{mobileContentSummary}</span>
-              </p>
-              {packageItems.length > 0 && (
-                <details className="orders-package-content-list">
-                  <summary>Ver produtos do pacote ({packageItems.length})</summary>
-                  <ul>
-                    {packageItems.map((item) => {
-                      const row = item.row;
-                      const purchaseId = row && warehouse?.origins.find(origin => origin.trackingId === row.cost.trackingId)?.purchaseId;
-                      const qcItemId = row?.cost.purchaseItemId ? `purchase:${row.cost.purchaseItemId}`
-                        : row?.cost.additionalOrderItemId ? `additional:${row.cost.additionalOrderItemId}` : null;
-                      const marker = <ProductCategoryMarker visualKey={row?.source.visualKey ?? "generic"} />;
-                      const content = <>
-                        <span className="orders-package-product-identity">
-                          <strong>{item.name}</strong>
-                          {item.row && <small>{item.row.source.variant || (item.row.order.kind === "additional" ? "Pedido adicional" : "Pedido original")}</small>}
-                        </span>
-                        <span className="orders-package-product-quantity">{item.count} un.</span>
-                      </>;
-                      const openProduct = () => setProductDetailId(item.costItemId);
-                      return <li key={item.costItemId}>
-                        {row && row.qcCount > 0 && purchaseId && qcItemId ? (
-                          <div className="orders-package-product-qc">
-                            <QcGalleryButton purchaseId={purchaseId} itemId={qcItemId} itemName={item.name} costThumbnails="mobile"
-                              costIdentity={{ marker, label: <button type="button" className="orders-package-product-copy" aria-haspopup="dialog" onClick={openProduct}>{content}</button> }} />
-                          </div>
-                        ) : row ? <button type="button" className="orders-package-product-row" aria-haspopup="dialog" onClick={openProduct}>
-                          {marker}<span className="orders-package-product-copy">{content}</span>
-                        </button> : <div className="orders-package-product-row">{marker}<span className="orders-package-product-copy">{content}</span></div>}
-                      </li>;
-                    })}
-                  </ul>
-                </details>
-              )}
-            </div>
-          </section>
-
-          <section className="orders-package-step-card" aria-labelledby="orders-package-financial-title">
-            <div className="orders-package-step-header">
-              <span className="orders-package-step-number" aria-hidden="true">3</span>
-              <h2 id="orders-package-financial-title">Financeiro</h2>
-              <span className={"orders-package-step-status " + (financePending ? "is-pending" : "is-closed")}>
-                {financeStatus}
-              </span>
-            </div>
-            <div className="orders-package-step-body">
-              <p className="orders-package-step-summary">
-                <span className="orders-package-step-summary-desktop">Frete Brasil e taxa: {freightSummary}</span>
-                <span className="orders-package-step-summary-mobile">{mobileFinanceSummary}</span>
-              </p>
-              <p className="orders-package-step-description">Receita: {customsSummary}</p>
-              <p className="orders-package-step-description">
-                {freightPaid && customsPaid
-                  ? "Pagamentos confirmados independentemente."
-                  : "Pagamento ainda não confirmado."}
-              </p>
-              <button
-                type="button"
-                className="orders-package-step-link orders-package-step-link-desktop"
-                aria-haspopup="dialog"
-                onClick={() => setActionsOpen(true)}
-              >
-                {financePending ? "Ver pendências" : "Ver ações do pacote"}
-                {" "}
-                <span aria-hidden="true">→</span>
-              </button>
-              <button
-                type="button"
-                className="orders-package-step-link orders-package-step-link-mobile"
-                aria-haspopup="dialog"
-                onClick={() => setActionsOpen(true)}
-              >
-                {financePending ? "Ver pendências" : "Ver ações do pacote"} <span aria-hidden="true">→</span>
-              </button>
-            </div>
-          </section>
-          </div>
-        </div>
       </div>
 
-      {(data.unitCount>0||data.usesFreightFunding)&&<div className="orders-package-freight-finance"><FreightFinancePanel packageId={packageId} revision={pkg.revision} onRefresh={async()=>{await load();await invalidateLogistics();}}/></div>}
+      {data.unitCount > 0 || data.usesFreightFunding ? (
+        <FreightFinancePanel key={packageId} packageId={packageId} revision={pkg.revision} packageHistory={packageHistory}
+          onRefresh={async () => { await load(); await invalidateLogistics(); }} />
+      ) : <PackageConsultations history={packageHistory} />}
       <Surface
         title="Rateios por participante"
         open={allocationsOpen}
@@ -940,13 +891,13 @@ export function LogisticsPackageDetail({
                 {pkg.weightGrams && <p className="muted">Peso: {pkg.weightGrams} g</p>}
               </div>
               <div className="orders-context-actions">
-                {recordChargeAvailable && !freightPaid && (
+                {recordFreightAvailable && (
                   <>
-                    <Button variant="outline" onClick={() => setAction("record_freight")}>Informar frete</Button>
+                    <Button variant="outline" onClick={() => setAction("record_freight")}>Informar orçamento do frete</Button>
                     <Button variant="outline" onClick={() => setAction("freight")}>Confirmar frete pago</Button>
                   </>
                 )}
-                {recordChargeAvailable && freightPaid && (
+                {freightAction === "correct_freight" && (
                   <Button variant="outline" onClick={() => setAction("correct_freight")}>Corrigir frete</Button>
                 )}
               </div>
@@ -1003,7 +954,7 @@ export function LogisticsPackageDetail({
             <div className="orders-context-actions">
               {editable && mounting && (
                 <>
-                  <Button disabled={!data.reservations.length} onClick={() => setAction("close_content")}>Fechar conteúdo</Button>
+                  <Button disabled={!data.reservations.length} onClick={() => { setActionsOpen(false); setAction("close_content"); }}>Fechar conteúdo</Button>
                   <Button
                     variant="outline"
                     disabled={!data.reservations.length}
@@ -1050,61 +1001,63 @@ export function LogisticsPackageDetail({
       </Surface>
 
       <DialogSurface
-        open={!!productDetail}
-        onOpenChange={open => { if (!open) setProductDetailId(null); }}
-        title={productDetail?.name ?? "Detalhe do produto"}
-        subtitle={productDetail?.source.variant || (productDetail?.order.kind === "additional" ? "Pedido adicional" : "Pedido original")}
+        open={contentOpen}
+        onOpenChange={open => {
+          setContentOpen(open);
+          if (!open) {
+            setProductDetailId(null);
+            productTrigger.current = null;
+          }
+        }}
+        returnFocusTo={contentTrigger}
+        title={productDetail?.name ?? "Produtos do pacote"}
+        subtitle={productDetail
+          ? productDetail.source.variant || (productDetail.order.kind === "additional" ? "Pedido adicional" : "Pedido original")
+          : contentSummary}
         headingIcon={productDetail && <ProductCategoryMarker visualKey={productDetail.source.visualKey} />}
-        className="orders-foundation orders-package-product-dialog"
+        className="orders-foundation orders-package-product-dialog package-content-dialog"
       >
-        {productDetail && warehouse && <OrderDetailPanel row={productDetail} data={warehouse} members={workspace.members} readOnly />}
+        <ul className="package-content-items" hidden={!!productDetail}>
+          {packageItems.map(item => {
+            const row = item.row;
+            const purchaseId = row && warehouse?.origins.find(origin => origin.trackingId === row.cost.trackingId)?.purchaseId;
+            const qcItemId = row?.cost.purchaseItemId ? `purchase:${row.cost.purchaseItemId}`
+              : row?.cost.additionalOrderItemId ? `additional:${row.cost.additionalOrderItemId}` : null;
+            const product = <>
+              <ProductCategoryMarker visualKey={row?.source.visualKey ?? "generic"} />
+              <span className="orders-package-product-copy">
+                <span className="orders-package-product-identity">
+                  <strong>{item.name}</strong>
+                  {row && <small>{row.source.variant || (row.order.kind === "additional" ? "Pedido adicional" : "Pedido original")}</small>}
+                </span>
+                <span className="orders-package-product-quantity">{item.count} un.</span>
+              </span>
+            </>;
+            return <li key={item.costItemId}>
+              {row ? <button type="button" className="orders-package-product-row" onClick={event => {
+                productTrigger.current = event.currentTarget;
+                setProductDetailId(item.costItemId);
+              }}>{product}</button> : <div className="orders-package-product-row">{product}</div>}
+              {row && row.qcCount > 0 && purchaseId && qcItemId && (
+                <div className="package-content-item-qc">
+                  <QcGalleryButton purchaseId={purchaseId} itemId={qcItemId} itemName={item.name}
+                    galleryPreview galleryPreviewLimit={3} labelCover triggerLabel="Ver fotos"
+                    triggerAriaLabel={`Ver fotos QC de ${item.name}`} />
+                </div>
+              )}
+            </li>;
+          })}
+        </ul>
+        {productDetail && warehouse && <>
+          <Button ref={backToProducts} type="button" variant="ghost" size="sm" onClick={() => {
+            setProductDetailId(null);
+            requestAnimationFrame(() => productTrigger.current?.focus());
+          }}>Voltar aos produtos</Button>
+          <OrderDetailPanel row={productDetail} data={warehouse} members={workspace.members} readOnly />
+        </>}
       </DialogSurface>
 
-      <details className="orders-package-history">
-        <summary>
-          <span className="orders-package-history-desktop-label">Histórico de movimentações e versões do manifesto</span>
-          <span className="orders-package-history-mobile-label">Histórico e manifestos</span>
-          <span className="orders-package-history-chevron" aria-hidden="true">▸</span>
-        </summary>
-        <div className="orders-package-history-list">
-          {data.events.map((event) => {
-            const after = eventRecord(event.after);
-            const command = eventRecord(after.command);
-            const chargeChange = ["pay_charge", "record_charge", "correct_charge"].includes(event.action);
-            const previousStage = eventStage(event.before);
-            const nextStage = eventStage(event.after);
-            const stageChanged = previousStage && nextStage && previousStage !== nextStage;
-            return (
-              <article className="orders-package-history-entry" key={event.id}>
-                <div className="orders-package-history-entry-heading">
-                  <strong>{chargeChange
-                    ? packageChargeEventLabel(event.action, command.charge)
-                    : eventLabels[event.action] ?? event.action}</strong>
-                  <span>{formatRecordedAt(event.createdAt)} · {personName(event.actorId)}</span>
-                </div>
-                {stageChanged && (
-                  <p>Etapa logística: {previousStage} → {nextStage}</p>
-                )}
-                {chargeChange && packageChargeEventDetails(event.before, event.after).map((detail) => (
-                  <p key={detail}>{detail}</p>
-                ))}
-                {event.reason && <p>{event.reason}</p>}
-              </article>
-            );
-          })}
-          {data.manifests.map((manifest) => (
-            <article className="orders-package-history-entry" key={manifest.id}>
-              <div className="orders-package-history-entry-heading">
-                <strong>Manifesto · versão {manifest.revision}</strong>
-                <span>{formatRecordedAt(manifest.createdAt)} · {personName(manifest.createdBy)}</span>
-              </div>
-            </article>
-          ))}
-          {!data.events.length && !data.manifests.length && (
-            <p>Nenhuma movimentação ou versão registrada.</p>
-          )}
-        </div>
-      </details>
+
 
       <DialogSurface
         open={moreActionsOpen}

@@ -1,20 +1,25 @@
 "use client";
 import Link from "next/link";
-import { useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { Bookmark, Eye, EyeOff } from "lucide-react";
 import { authClient } from "@/lib/auth/client";
 import { loginDestination } from "@/lib/auth/redirect";
 import { Button } from "./ui/button";
+import { PendingLabel } from "./ui/loading";
 const subscribe = () => () => {};
 
 export function AuthEmailScreen({ mode, token, invalid, returnTo }: { mode: "forgot" | "reset" | "verified"; token?: string; invalid?: boolean; returnTo?: string }) {
   const ready = useSyncExternalStore(subscribe, () => true, () => false);
   const [email, setEmail] = useState(""), [password, setPassword] = useState(""), [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false), [success, setSuccess] = useState(false), [error, setError] = useState(""), [show, setShow] = useState(false);
+  const submitting = useRef(false);
   const destination = loginDestination(returnTo ?? null);
   async function submit(event: React.FormEvent) {
-    event.preventDefault(); setError("");
+    event.preventDefault();
+    if (submitting.current) return;
+    setError("");
     if (mode === "reset" && password !== confirmation) { setError("As senhas precisam ser iguais."); return; }
+    submitting.current = true;
     setBusy(true);
     try {
       const result = mode === "forgot" ? await authClient.requestPasswordReset({ email: email.trim().toLowerCase(), redirectTo: "/reset-password" }) : await authClient.resetPassword({ newPassword: password, token });
@@ -25,7 +30,7 @@ export function AuthEmailScreen({ mode, token, invalid, returnTo }: { mode: "for
       setPassword(""); setConfirmation(""); setSuccess(true);
       if (mode === "reset") window.history.replaceState(null, "", "/reset-password");
     } catch { setPassword(""); setConfirmation(""); setError(mode === "reset" ? "Não foi possível confirmar a alteração. Tente entrar com a nova senha antes de solicitar outro link." : "Não foi possível conectar. Tente novamente mais tarde."); }
-    finally { setBusy(false); }
+    finally { submitting.current = false; setBusy(false); }
   }
   const title = mode === "forgot" ? "Recuperar sua senha" : mode === "verified" ? invalid ? "Não foi possível confirmar" : "Email confirmado" : success ? "Nova senha salva" : "Defina sua nova senha";
   return <main className="invite-page"><div className="invite-container">
@@ -48,7 +53,9 @@ export function AuthEmailScreen({ mode, token, invalid, returnTo }: { mode: "for
           <Button type="button" variant="ghost" aria-pressed={show} onClick={() => setShow(value => !value)}>{show ? <EyeOff size={18}/> : <Eye size={18}/>} {show ? "Ocultar senhas" : "Mostrar senhas"}</Button>
         </>}
         {error && <p className="error" role="alert">{error}</p>}
-        <Button type="submit" disabled={busy || !ready}>{busy ? "Aguarde…" : mode === "forgot" ? "Enviar link de recuperação" : "Salvar nova senha"}</Button>
+        <Button type="submit" aria-busy={busy} disabled={busy || !ready}>
+          <PendingLabel pending={busy} label={mode === "forgot" ? "Enviando link…" : "Salvando senha…"}>{mode === "forgot" ? "Enviar link de recuperação" : "Salvar nova senha"}</PendingLabel>
+        </Button>
         {mode === "reset" && error && <Link href="/forgot-password">Solicitar novo link</Link>}
         <Link href="/login">Voltar ao login</Link>
       </form>}
