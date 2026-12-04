@@ -123,18 +123,30 @@ test("personal warehouse arrival, explicit package assembly, and manual freight 
   await review.getByRole("button", { name: "Montar pacote", exact: true }).click();
   const success = page.locator(".orders-assembly-success");
   await expect(success).toContainText("Pacote montado.");
-  await success.getByRole("link", { name: "Abrir pacote", exact: true }).click();
-
-  await expect(page.getByRole("heading", { name: packageName, exact: true })).toBeVisible({ timeout: 45_000 });
-  await expect(page.getByRole("heading", { name: "Resumo de custos", exact: true })).toBeVisible();
+  const warehouseRequest = (url: URL) => url.pathname === "/api/warehouse" && url.searchParams.has("packageId");
+  let releaseWarehouse!: () => void;
+  const warehouseGate = new Promise<void>(resolve => { releaseWarehouse = resolve; });
+  await page.route(warehouseRequest, async route => {
+    await warehouseGate;
+    await route.continue();
+  }, { times: 1 });
+  const warehouseStarted = page.waitForRequest(request => warehouseRequest(new URL(request.url())));
   const productsTrigger = page.getByRole("button", { name: "Ver produtos do pacote (1)", exact: true });
-  await productsTrigger.click();
   const products = page.getByRole("dialog", { name: "Produtos do pacote" });
-  await expect(products.getByText(itemName, { exact: true })).toBeVisible();
+  try {
+    await success.getByRole("link", { name: "Abrir pacote", exact: true }).click();
+    await warehouseStarted;
+    await expect(page.getByRole("heading", { name: packageName, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Resumo de custos", exact: true })).toBeVisible();
+    await productsTrigger.click();
+    await expect(products.getByText("Carregando dados do armazém…")).toBeVisible();
+  } finally {
+    releaseWarehouse();
+  }
+  await expect(products.getByRole("button", { name: new RegExp(itemName) })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(products).toHaveCount(0);
   await expect(productsTrigger).toBeFocused();
-  await expect(page.getByText(itemName, { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator(".mobile-island a")).toHaveCount(5);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

@@ -42,16 +42,17 @@ export function logisticsPackageServices(db:AppDatabase,userId:string) {
     if (!pkg) throw new DomainError("Pacote não encontrado.",404);
     await authorization(db,userId).requireActiveWorkspaceContext(pkg.workspaceId);
     const current=await detail(db,pkg);
+    const financials = new Map<string, Awaited<ReturnType<typeof readCostTracking>>>();
     let valuation:Awaited<ReturnType<typeof manifest>>|null=null,listValuation:Awaited<ReturnType<typeof manifest>>|null=null,valuationError:string|null=null;
     try {
       const latest=[...current.manifests].sort((a,b)=>b.revision-a.revision)[0];
       const detailedFunding=await db.select().from(freightHeads).where(eq(freightHeads.packageId,packageId)).get();
-      valuation=pkg.contentClosedAt && latest && !detailedFunding ? manifestSchema.parse(latest.snapshot) : await manifest(db,pkg,current.reservations);
+      valuation=pkg.contentClosedAt && latest && !detailedFunding ? manifestSchema.parse(latest.snapshot) : await manifest(db,pkg,current.reservations,false,financials);
       listValuation=valuation;
     }catch(error){
       if(error instanceof DomainError){
         valuationError=error.message;
-        try{listValuation=await manifest(db,pkg,current.reservations,true);}catch(previewError){if(!(previewError instanceof DomainError))throw previewError;}
+        try{listValuation=await manifest(db,pkg,current.reservations,true,financials);}catch(previewError){if(!(previewError instanceof DomainError))throw previewError;}
       }else throw error;
     }
     return {...current,valuation,listValuation,valuationError};
@@ -171,14 +172,19 @@ export function logisticsPackageServices(db:AppDatabase,userId:string) {
       return {id:packageId};
     },{behavior:"immediate"}));
   }
-  async function manifest(tx:Pick<AppDatabase,"select">,pkg:typeof s.logisticsPackages.$inferSelect,reservations:typeof s.logisticsReservations.$inferSelect[],allowUnpaidProducts=false) {
+  async function manifest(tx:Pick<AppDatabase,"select">,pkg:typeof s.logisticsPackages.$inferSelect,reservations:typeof s.logisticsReservations.$inferSelect[],allowUnpaidProducts=false,financials = new Map<string, Awaited<ReturnType<typeof readCostTracking>>>()) {
     const result:z.infer<typeof manifestSchema>["items"]=[];
     for (const costItemId of [...new Set(reservations.map(r=>r.costItemId))].sort()) {
       const cost=await tx.select().from(s.purchaseItemCosts).where(eq(s.purchaseItemCosts.id,costItemId)).get();
       if (!cost) throw new DomainError("Origem financeira ausente.",409);
       const position=await tx.select().from(s.orderWarehousePositions).where(eq(s.orderWarehousePositions.costItemId,costItemId)).get();
       if (!position || position.reviewState!=="confirmed" || position.accountId!==pkg.accountId) throw new DomainError("Confira as posições antes de fechar.",409);
-      const detail=await readCostTracking(tx,userId,cost.trackingId,"order"), line=detail.calculation.items.find(i=>i.id===costItemId);
+      let detail = financials.get(cost.trackingId);
+      if (!detail) {
+        detail = await readCostTracking(tx, userId, cost.trackingId, "order");
+        financials.set(cost.trackingId, detail);
+      }
+      const line=detail.calculation.items.find(i=>i.id===costItemId);
       const item=detail.items.find(i=>i.id===costItemId)??detail.productOrders.flatMap(o=>o.items).find(i=>i.cost.id===costItemId);
       const productPayment=detail.charges.find(c=>c.orderId===cost.orderId && c.chargeType==="products");
       if(!allowUnpaidProducts && productPayment?.paymentStatus!=="paid")throw new DomainError("Confirme o financiamento dos produtos no pedido antes de fechar o conteúdo.",409);
