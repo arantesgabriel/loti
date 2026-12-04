@@ -3,5 +3,5 @@ export default async function LogisticsPackagePage({params,searchParams}:{params
   const [route,query]=await Promise.all([params,searchParams]);
   const candidate=Array.isArray(query.returnTo)?query.returnTo[0]:query.returnTo;
   const returnTo=candidate==="/packages"||candidate?.startsWith("/packages?")?candidate:"/packages";
-  return <LogisticsPackageDetail packageId={route.packageId} returnTo={returnTo}/>;
+  return <LogisticsPackageDetail key={route.packageId} packageId={route.packageId} returnTo={returnTo}/>;
 }

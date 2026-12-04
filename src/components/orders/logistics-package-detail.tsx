@@ -220,6 +220,8 @@ export function LogisticsPackageDetail({
   const invalidateLogistics = useInvalidateLogistics(workspace.currentUser.id, workspace.workspaceId);
   const [data, setData] = useState<Detail | null>(null);
   const [warehouse, setWarehouse] = useState<WarehouseData | null>(null);
+  const [warehouseError, setWarehouseError] = useState("");
+  const reads = useRef<AbortController | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [action, setAction] = useState<Action | null>(null);
@@ -244,31 +246,38 @@ export function LogisticsPackageDetail({
   const url = "/api/logistics/packages/" + encodeURIComponent(packageId);
   const warehouseUrl = "/api/warehouse?packageId=" + encodeURIComponent(packageId) + "&pageSize=100";
 
+  const loadWarehouse = useCallback((signal: AbortSignal) => {
+    return costRequest<WarehouseData>(warehouseUrl, undefined, workspace.workspaceId, signal).then(result => {
+      if (signal.aborted) return;
+      if (result.ok && result.data) {
+        setWarehouse(result.data);
+        setWarehouseError("");
+      } else {
+        setWarehouseError(result.error ?? "Não foi possível carregar os dados do armazém.");
+      }
+    });
+  }, [warehouseUrl, workspace.workspaceId]);
+
   const load = useCallback(async () => {
-    const [result, warehouseResult] = await Promise.all([
-      costRequest<Detail>(url, undefined, workspace.workspaceId),
-      costRequest<WarehouseData>(warehouseUrl, undefined, workspace.workspaceId),
-    ]);
-    if (result.ok && result.data) setData(result.data);
-    else setError(result.error ?? "Não foi possível carregar o pacote.");
-    if (warehouseResult.ok && warehouseResult.data) setWarehouse(warehouseResult.data);
-  }, [url, warehouseUrl, workspace.workspaceId]);
+    reads.current?.abort();
+    const controller = new AbortController();
+    reads.current = controller;
+    const { signal } = controller;
+    // Apply the package as soon as its response arrives. Warehouse data enriches
+    // the product dialog and supplies the account options for package review.
+    const packageRead = costRequest<Detail>(url, undefined, workspace.workspaceId, signal).then(result => {
+      if (signal.aborted) return;
+      const next = result.data;
+      if (result.ok && next) setData(current => current && current.pkg.revision > next.pkg.revision ? current : next);
+      else setError(result.error ?? "Não foi possível carregar o pacote.");
+    });
+    await Promise.all([packageRead, loadWarehouse(signal)]);
+  }, [loadWarehouse, url, workspace.workspaceId]);
 
   useEffect(() => {
-    let active = true;
-    void Promise.all([
-      costRequest<Detail>(url, undefined, workspace.workspaceId),
-      costRequest<WarehouseData>(warehouseUrl, undefined, workspace.workspaceId),
-    ]).then(([result, warehouseResult]) => {
-      if (!active) return;
-      if (result.ok && result.data) setData(result.data);
-      else setError(result.error ?? "Não foi possível carregar o pacote.");
-      if (warehouseResult.ok && warehouseResult.data) setWarehouse(warehouseResult.data);
-    });
-    return () => {
-      active = false;
-    };
-  }, [url, warehouseUrl, workspace.workspaceId]);
+    void load();
+    return () => reads.current?.abort();
+  }, [load]);
 
   function openLogisticsStageDialog() {
     if (!data || data.pkg.reviewState !== "confirmed") return;
@@ -279,7 +288,7 @@ export function LogisticsPackageDetail({
   }
 
   async function submit(form: FormData) {
-    if (!data || !action) return;
+    if (!data || !action || (action === "review" && !warehouse)) return;
     const common = { expectedRevision: data.pkg.revision, reason: String(form.get("reason")) };
     let command: Record<string, unknown> = { ...common, operation: action, confirmed: true };
 
@@ -549,6 +558,17 @@ export function LogisticsPackageDetail({
       };
     });
   const productDetail = warehouse?.rows.find(row => row.costItemId === productDetailId);
+  const warehouseFeedback = warehouseError ? (
+    <div>
+      <p role="alert">{warehouseError}</p>
+      <Button type="button" variant="outline" size="sm" onClick={() => {
+        if (reads.current) {
+          setWarehouseError("");
+          void loadWarehouse(reads.current.signal);
+        }
+      }}>Recarregar dados do armazém</Button>
+    </div>
+  ) : !warehouse ? <LoadingStatus>Carregando dados do armazém…</LoadingStatus> : null;
   const personName = (id: string) =>
     workspace.members.find((member) => member.id === id)?.name ?? (workspace.workspaceKind === "personal" ? "Você" : "Membro");
   const participantRateios = buildParticipantRateios(rateioManifest, data.legacyProjections);
@@ -1017,6 +1037,7 @@ export function LogisticsPackageDetail({
         headingIcon={productDetail && <ProductCategoryMarker visualKey={productDetail.source.visualKey} />}
         className="orders-foundation orders-package-product-dialog package-content-dialog"
       >
+        {warehouseFeedback}
         <ul className="package-content-items" hidden={!!productDetail}>
           {packageItems.map(item => {
             const row = item.row;
@@ -1223,9 +1244,10 @@ export function LogisticsPackageDetail({
           {action === "review" && (
             <>
               <p>Confirme a conta dos itens e informe se o conteúdo já está fechado.</p>
+              {warehouseFeedback}
               <label>
                 Conta
-                <select name="account" required defaultValue={pkg.accountId ?? ""}>
+                <select key={warehouse ? "ready" : "pending"} name="account" required disabled={!warehouse} defaultValue={pkg.accountId ?? ""}>
                   <option value="" disabled>Selecione</option>
                   {warehouse?.accounts.filter((account) => account.status === "active").map((account) => (
                     <option key={account.id} value={account.id}>{account.label}</option>
@@ -1381,6 +1403,7 @@ export function LogisticsPackageDetail({
             type="submit"
             disabled={
               busy
+              || (action === "review" && !warehouse)
               || (action === "dispatch" && !canDispatch)
               || (action === "receive" && pkg.stage !== "sent")
             }
