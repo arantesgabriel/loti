@@ -19,13 +19,19 @@ import { useInvalidateLogistics } from "./logistics-query";
 import { useWorkspace } from "@/components/workspace-provider";
 import "./orders.css";
 import "./package-detail-workspace.css";
-import { AnimatedPackageAmount, PackageConsultations } from "@/components/packages/package-detail-presentation";
 import "@/components/packages/product-costs.css";
-import { FreightFinancePanel } from "@/components/packages/freight-finance-panel";
+import { FreightFinancePanel, type FreightOverview } from "@/components/packages/freight-finance-panel";
+import { packageCostComposition } from "@/lib/domain/logistics-package-cost-composition";
+import { LogisticsPackageOverview, type PackageOverviewPending } from "./logistics-package-overview";
 
 type Detail = Awaited<ReturnType<ReturnType<typeof logisticsPackageServices>["get"]>>;
 type LogisticsStage = "preparing" | "sent" | "received";
 const logisticsStageSequence: readonly LogisticsStage[] = ["preparing", "sent", "received"];
+const packageTabs = [
+  ["overview", "Visão geral"],
+  ["products", "Produtos"],
+  ["participants", "Participantes"],
+] as const;
 type Action =
   | "review"
   | "close_content"
@@ -226,9 +232,11 @@ export function LogisticsPackageDetail({
   const [busy, setBusy] = useState(false);
   const [action, setAction] = useState<Action | null>(null);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [closingOpen, setClosingOpen] = useState(false);
   const [allocationsOpen, setAllocationsOpen] = useState(false);
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
   const [contentOpen, setContentOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<"overview" | "products" | "participants">("overview");
   const contentTrigger = useRef<HTMLButtonElement>(null);
   const productTrigger = useRef<HTMLButtonElement | null>(null);
   const backToProducts = useRef<HTMLButtonElement>(null);
@@ -236,6 +244,17 @@ export function LogisticsPackageDetail({
   const [stageDialogOpen, setStageDialogOpen] = useState(false);
   const [selectedLogisticsStage, setSelectedLogisticsStage] = useState<LogisticsStage>("preparing");
   const [regressionConfirmed, setRegressionConfirmed] = useState(false);
+
+  useEffect(() => {
+    function selectLinkedTab() {
+      const hash = window.location.hash;
+      if (hash === "#orders-package-content-title") setActiveTab("products");
+      if (hash === "#pagamento-hubbuy" || hash === "#acerto-frete" || hash.startsWith("#cobranca-")) setActiveTab("participants");
+    }
+    selectLinkedTab();
+    window.addEventListener("hashchange", selectLinkedTab);
+    return () => window.removeEventListener("hashchange", selectLinkedTab);
+  }, []);
 
   useEffect(() => {
     if (contentOpen && productDetailId) backToProducts.current?.focus();
@@ -335,6 +354,7 @@ export function LogisticsPackageDetail({
         return;
       }
       const correcting = action.startsWith("correct_");
+      const fee = String(form.get("fee") ?? "").trim();
       command = {
         ...common,
         operation: correcting ? "correct_charge" : "record_charge",
@@ -342,7 +362,7 @@ export function LogisticsPackageDetail({
         valueState,
         amountCents,
         paymentMethod: valueState === "known" ? "pix" : null,
-        feeBps: valueState === "known" ? Math.round(Number(form.get("fee") ?? 0) * 100) : null,
+        feeBps: valueState === "known" && fee !== "" ? Math.round(Number(fee) * 100) : null,
         ...(correcting ? { confirmedPaymentReset: form.get("resetPayment") === "on" } : {}),
       };
     }
@@ -480,47 +500,18 @@ export function LogisticsPackageDetail({
   const logisticsStage = stageLabels[pkg.stage];
   const stageIndex = pkg.stage === "preparing" ? 0 : pkg.stage === "sent" ? 1 : 2;
   const capturedManifest = contentClosed && data.manifests.length > 0;
-  const sumUnits = (units: readonly { amountCents: number }[]) =>
-    units.reduce((sum, unit) => sum + unit.amountCents, 0);
   const rateioManifest = data.valuation ?? data.listValuation;
-  const inherited = rateioManifest?.items.reduce(
-    (sum, item) => sum + item.components.reduce(
-      (componentSum, component) => componentSum + sumUnits(component.units),
-      0,
-    ),
-    0,
-  );
   const legacyFreight = !data.ownership.freight
-    ? data.legacyCharges.find((charge) => charge.chargeType === "brazil_freight")
+    ? data.legacyCharges.find(charge => charge.chargeType === "brazil_freight")
     : undefined;
   const legacyCustoms = !data.ownership.customs
-    ? data.legacyCharges.find((charge) => charge.chargeType === "customs")
+    ? data.legacyCharges.find(charge => charge.chargeType === "customs")
     : undefined;
-  const freight = pkg.freightState === "no_charge"
-    ? 0
-    : pkg.freightState === "known"
-      ? pkg.freightCents
-      : legacyFreight?.valueState === "no_charge"
-        ? 0
-        : legacyFreight?.amountCents ?? null;
-  const fee = pkg.freightState === "no_charge"
-    ? 0
-    : pkg.freightState === "known"
-      ? pkg.freightFeeCents
-      : legacyFreight?.valueState === "no_charge"
-        ? 0
-        : legacyFreight?.amountCents !== null && legacyFreight?.amountCents !== undefined
-          ? (data.legacyProjections.find((charge) => charge.chargeType === "brazil_freight")?.knownCents ?? 0)
-            - legacyFreight.amountCents
-          : null;
-  const customs = pkg.customsState === "no_charge"
-    ? 0
-    : pkg.customsState === "known"
-      ? pkg.customsCents
-      : legacyCustoms?.valueState === "no_charge"
-        ? 0
-        : legacyCustoms?.amountCents ?? null;
-  const finalKnown = inherited !== undefined && freight !== null && fee !== null && customs !== null;
+  const composition = packageCostComposition(data);
+  const freight = composition.components[3].cents;
+  const fee = composition.components[4].cents;
+  const customs = composition.components[5].cents;
+  const finalKnown = composition.complete;
   const freightPaid = data.ownership.freight
     ? !!pkg.freightPaidAt
     : legacyFreight?.paymentStatus === "paid" && !!legacyFreight.paidAt;
@@ -540,13 +531,8 @@ export function LogisticsPackageDetail({
     || customs === null
     || freightPaymentPending
     || customsPaymentPending
+    || data.hasOutstandingFreight
   );
-  const financeStatus = pkg.financialClosedAt
-    ? "Encerrado"
-    : financePending
-      ? "Pendente"
-      : "Sem pendências";
-  const financialTotal = (inherited ?? 0) + (freight ?? 0) + (fee ?? 0) + (customs ?? 0);
   const packageItems = [...new Set(data.reservations.map((reservation) => reservation.costItemId))]
     .map((costItemId) => {
       const row = warehouse?.rows.find((candidate) => candidate.costItemId === costItemId);
@@ -581,28 +567,18 @@ export function LogisticsPackageDetail({
       ? "correct_freight"
       : null;
   const freightActionLabel = freightAction === "correct_freight" ? "Corrigir orçamento do frete" : "Informar orçamento do frete";
-  const canCloseFinancial = contentClosed && freightPaid && customsResolved;
+  const canCloseFinancial = contentClosed && freightPaid && customsResolved && !data.hasOutstandingFreight;
   const canDispatch = pkg.reviewState === "confirmed" && contentClosed && freightPaid && data.inPackage;
-  const logisticsSummary = pkg.stage === "preparing"
-    ? `${data.unitCount} ${data.unitCount === 1 ? "unidade aguardando envio" : "unidades aguardando envio"}`
-    : pkg.stage === "sent"
-      ? `${data.unitCount} ${data.unitCount === 1 ? "unidade a caminho" : "unidades a caminho"}`
-      : `${data.unitCount} ${data.unitCount === 1 ? "unidade recebida" : "unidades recebidas"}`;
   const contentSummary = packageItems.length
     ? `${packageItems.length} ${packageItems.length === 1 ? "produto vinculado" : "produtos vinculados"} ao pacote`
     : "Nenhum produto vinculado ao pacote";
-  const financeChecks = [
-    freight === null || fee === null ? "Frete, taxa" : null,
-    customs === null ? "Receita" : null,
-  ].filter((part): part is string => part !== null);
-  const financePayments = [
-    freightPaymentPending ? "Pagamento do Frete Brasil pendente" : null,
-    customsPaymentPending ? "Pagamento da Receita pendente" : null,
-  ].filter((part): part is string => part !== null);
-  const financeSummary = [
-    financeChecks.length ? `${financeChecks.join(" e ")} sem valor informado` : null,
-    ...financePayments,
-  ].filter((part): part is string => part !== null).join(" · ") || "Custos e pagamentos conferidos";
+  const closeBlockers = [
+    pkg.reviewState !== "confirmed" && "Confira o pacote.",
+    !contentClosed && "Feche o conteúdo do pacote.",
+    !freightPaid && "Confirme o pagamento do frete.",
+    !customsResolved && "Resolva o pagamento da Receita.",
+    data.hasOutstandingFreight && "Quite os repasses do frete.",
+  ].filter((reason): reason is string => !!reason);
 
   const packageHistory = (
     <div className="orders-package-history-list">
@@ -645,198 +621,122 @@ export function LogisticsPackageDetail({
     </div>
   );
 
+  const renderOverview = (finance: FreightOverview) => {
+    const pending: PackageOverviewPending[] = [];
+    const freightNoCharge = composition.components[3].noCharge;
+    if (freightNoCharge) {
+      pending.push({
+        key: "freight", label: "Frete sem cobrança", context: "Sem cobrança registrada",
+        action: finance.onHistory, actionLabel: "Ver registro", tone: "resolved",
+      });
+    } else if (!pkg.financialClosedAt && (freight === null || fee === null || freightPaymentPending)) {
+      const action = (freight === null || fee === null) && recordFreightAvailable
+        ? () => setAction("record_freight")
+        : finance.onPayment ?? (recordFreightAvailable ? () => setAction("freight") : undefined);
+      pending.push({
+        key: "freight", label: "Frete internacional",
+        context: freight === null ? "Orçamento ainda não informado" : fee === null ? "Taxa ainda não informada" : "A pagar · incluso no custo",
+        value: freight === null ? "Sem valor" : formatMoney(freight + (fee ?? 0)),
+        action,
+        actionLabel: action ? freight === null && recordFreightAvailable ? "Informar orçamento"
+          : fee === null && recordFreightAvailable ? "Informar taxa" : "Conferir pagamento" : undefined,
+      });
+    }
+    if (!pkg.financialClosedAt && !customsResolved) {
+      pending.push({
+        key: "customs", label: "Receita Federal",
+        context: customs === null ? "Aguardando informação" : "A pagar · inclusa no custo",
+        value: customs === null ? "Sem valor" : formatMoney(customs),
+        action: recordChargeAvailable ? () => setAction(customs === null ? "record_customs" : "customs") : undefined,
+        actionLabel: recordChargeAvailable ? customs === null ? "Informar valor" : "Conferir pagamento" : undefined,
+      });
+    } else if (customsResolved) {
+      pending.push({
+        key: "customs", label: "Receita Federal", context: customsPaid ? "Pagamento registrado" : "Sem cobrança",
+        value: customsPaid && customs !== null ? formatMoney(customs) : undefined,
+        tone: "resolved",
+      });
+    }
+    if (finance.settlementContext) {
+      pending.push({
+        key: "settlement", label: "Repasses do frete", context: finance.settlementContext,
+        value: finance.settlementValue,
+        action: () => {
+          setActiveTab("participants");
+          document.getElementById("package-tab-participants")?.focus();
+        },
+        actionLabel: "Participantes",
+        tone: finance.receivableOnly ? "receivable" : undefined,
+      });
+    }
+    return <LogisticsPackageOverview composition={composition} pending={pending} funding={finance.funding}
+      paymentsHeading={financePending ? "Pendências financeiras" : "Pagamentos e repasses"}
+      stageIndex={stageIndex} units={data.unitCount} onLogistics={pkg.reviewState === "confirmed" ? openLogisticsStageDialog : undefined}
+      onHistory={finance.onHistory} onCalculation={finance.onCalculation ?? (() => setAllocationsOpen(true))}
+      onClosing={() => canCloseFinancial && editable ? setAction("close_financial") : setClosingOpen(true)}
+      closureStatus={pkg.financialClosedAt ? "Encerrado" : canCloseFinancial && editable ? "Pronto para encerrar" : "Existem pendências"} />;
+  };
+
   return (
     <div className="orders-package-detail package-detail-workspace">
-      <Link className="orders-package-detail-back" href={returnTo}>‹ Voltar aos pacotes</Link>
+      <nav className="package-v22-breadcrumb" aria-label="Localização">
+        <Link href={returnTo}>Pacotes</Link><span aria-hidden="true">/</span><span aria-current="page">Detalhes</span>
+      </nav>
       <header className="orders-package-detail-header">
         <div>
           <h1>{pkg.name}</h1>
           <p className="package-detail-subtitle">
+            {packageItems.length} {packageItems.length === 1 ? "produto" : "produtos"}
+            {" · "}
             {data.unitCount} {data.unitCount === 1 ? "unidade" : "unidades"}
-            {" · "}
-            {contentClosed ? "conteúdo fechado" : "conteúdo em montagem"}
-            {" · "}
-            {logisticsStage.toLocaleLowerCase("pt-BR")}
+            {" "}<span className="package-v22-content-label" data-closed={contentClosed}>{contentClosed ? "Conteúdo fechado" : "Conteúdo em montagem"}</span>
           </p>
         </div>
-        {freightAction && <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          className="orders-package-more-actions-trigger"
-          aria-label="Mais ações"
-          onClick={() => setMoreActionsOpen(true)}
-        >
+        <Button type="button" variant="outline" size="icon" className="package-v22-menu"
+          aria-label="Mais ações" aria-haspopup="dialog" onClick={() => setMoreActionsOpen(true)}>
           <MoreHorizontal size={20} aria-hidden="true" />
-        </Button>}
+        </Button>
       </header>
-
-      {error && <p role="alert" className="form-error">{error}</p>}
-      {pkg.reviewState === "pending_review" && (
-        <p className="orders-package-review-notice">
-          Para confirmar o pacote, registre a chegada e a conta dos itens em{" "}
-          <Link href="/orders">Pedidos</Link>.
-        </p>
-      )}
-
-      <section className="orders-package-tracker-card" aria-label="Etapa logística">
-        <p className="orders-package-tracker-title">ETAPA LOGÍSTICA</p>
-        <div className="orders-package-tracker" role="list" aria-label="Progresso logístico">
-          {(["Preparando", "A caminho", "Recebido"] as const).map((label, index) => (
-            <div className="orders-package-tracker-group" key={label}>
-              <div
-                className={
-                  "orders-package-tracker-step"
-                  + (index < stageIndex ? " is-complete" : "")
-                  + (index === stageIndex ? " is-current" : "")
-                }
-                role="listitem"
-                aria-current={index === stageIndex ? "step" : undefined}
-              >
-                <span className="orders-package-tracker-dot" aria-hidden="true" />
-                <span className="orders-package-tracker-label">{label}</span>
-              </div>
-              {index < 2 && (
-                <span
-                  className={
-                    "orders-package-tracker-line"
-                    + (index < stageIndex ? " is-complete" : "")
-                    + (index === stageIndex ? " is-progressing" : "")
-                  }
-                  aria-hidden="true"
-                />
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <div className="package-overview-grid">
-        <div className="package-overview-steps" role="group" aria-label="Etapas do pacote">
-          <section className="orders-package-step-card" aria-labelledby="orders-package-logistics-title">
-            <div className="orders-package-step-header">
-              <span className="orders-package-step-number" aria-hidden="true">1</span>
-              <h2 id="orders-package-logistics-title">Logística</h2>
-              <span className={"orders-package-step-status " + "is-" + pkg.stage}>
-                {logisticsStage}
-              </span>
-            </div>
-            <div className="orders-package-step-body">
-              <p className="orders-package-step-summary">
-                {logisticsSummary}
-              </p>
-              {pkg.reviewState === "confirmed" && (
-                <button
-                  type="button"
-                  className="orders-package-step-link"
-                  onClick={openLogisticsStageDialog}
-                >
-                  Atualizar etapa
-                </button>
-              )}
-            </div>
-          </section>
-
-          <section className="orders-package-step-card" aria-labelledby="orders-package-content-title">
-            <div className="orders-package-step-header">
-              <span className="orders-package-step-number" aria-hidden="true">2</span>
-              <h2 id="orders-package-content-title" tabIndex={-1}>Conteúdo</h2>
-              <span className={"orders-package-step-status " + (contentClosed ? "is-closed" : "is-preparing")}>
-                {contentClosed ? "Fechado" : "Em montagem"}
-              </span>
-            </div>
-            <div className="orders-package-step-body">
-              <p className="orders-package-step-summary">
-                {contentSummary}
-              </p>
-              {editable && mounting && data.reservations.length > 0 && (
-                <Button id="package-close-content" size="sm" variant={freightPaid ? "default" : "outline"} onClick={() => setAction("close_content")}>Fechar conteúdo</Button>
-              )}
-              {packageItems.length > 0 && (
-                <button ref={contentTrigger} type="button" className="orders-package-step-link"
-                  aria-haspopup="dialog" onClick={() => setContentOpen(true)}>
-                  Ver produtos do pacote ({packageItems.length})
-                </button>
-              )}
-            </div>
-          </section>
-
-          <section className="orders-package-step-card" aria-labelledby="orders-package-financial-title">
-            <div className="orders-package-step-header">
-              <span className="orders-package-step-number" aria-hidden="true">3</span>
-              <h2 id="orders-package-financial-title">Financeiro</h2>
-              <span className={"orders-package-step-status " + (financePending ? "is-pending" : "is-closed")}>
-                {financeStatus}
-              </span>
-            </div>
-            <div className="orders-package-step-body">
-              <p className="orders-package-step-summary">
-                {financeSummary}
-              </p>
-              <button type="button" className="orders-package-step-link" aria-haspopup="dialog" onClick={() => setActionsOpen(true)}>
-                {financePending ? "Ver pendências" : "Ver ações do pacote"}
-              </button>
-            </div>
-          </section>
-        </div>
-        <aside className="orders-package-cost-card" aria-labelledby="orders-package-cost-title">
-          <h2 id="orders-package-cost-title">Resumo de custos</h2>
-          <p className="orders-package-cost-state">{finalKnown ? "Custo final" : "Parcial conhecido"}</p>
-          <p className="orders-package-cost-total">
-            <AnimatedPackageAmount minor={[inherited, freight, fee, customs].some(value => value != null) ? financialTotal : null} format={formatMoney} />
-          </p>
-          {!finalKnown && <p className="orders-package-cost-final">Custo final ainda indisponível.</p>}
-          <dl className="orders-package-cost-rows">
-            <div>
-              <dt>Itens herdados</dt>
-              <dd className={inherited === undefined ? "is-pending" : undefined}>
-                {inherited === undefined ? "Custo indefinido" : formatMoney(inherited)}
-              </dd>
-            </div>
-            <div>
-              <dt>Frete Brasil</dt>
-              <dd className={freight === null ? "is-pending" : undefined}>
-                {freight === null ? "Sem valor" : formatMoney(freight)}
-              </dd>
-            </div>
-            <div>
-              <dt>Taxa do frete</dt>
-              <dd className={fee === null ? "is-pending" : undefined}>
-                {fee === null ? "Sem valor" : formatMoney(fee)}
-              </dd>
-            </div>
-            <div>
-              <dt>Receita</dt>
-              <dd className={customs === null ? "is-pending" : undefined}>
-                {customs === null ? "Sem valor" : formatMoney(customs)}
-              </dd>
-            </div>
-          </dl>
-
-          <p className="orders-package-cost-payment-note">
-            Informar valor não confirma pagamento.
-          </p>
-          {recordFreightAvailable && (
-            <Button
-              variant="outline"
-              className="orders-package-summary-cta"
-              onClick={() => setAction("record_freight")}
-            >
-              Informar orçamento do frete
-            </Button>
-          )}
-          <footer className="package-cost-footer">
-            <button type="button" className="orders-package-text-action" aria-haspopup="dialog" onClick={() => setAllocationsOpen(true)}>
-              Rateios por participante <span aria-hidden="true">›</span>
-            </button>
-          </footer>
-        </aside>
+      <div className="package-v22-tabs" role="tablist" aria-label="Detalhes do pacote">
+        {packageTabs.map(([tab, label], index) =>
+          <button type="button" role="tab" key={tab} id={`package-tab-${tab}`} aria-controls={`package-panel-${tab}`}
+            aria-selected={activeTab === tab} tabIndex={activeTab === tab ? 0 : -1} onClick={() => setActiveTab(tab)}
+            onKeyDown={event => {
+              const last = packageTabs.length - 1;
+              const next = event.key === "Home" ? 0 : event.key === "End" ? last
+                : event.key === "ArrowLeft" ? (index + last) % packageTabs.length
+                : event.key === "ArrowRight" ? (index + 1) % packageTabs.length : null;
+              if (next === null) return;
+              event.preventDefault();
+              setActiveTab(packageTabs[next][0]);
+              document.getElementById(`package-tab-${packageTabs[next][0]}`)?.focus();
+            }}>{label}</button>)}
       </div>
 
-      {data.unitCount > 0 || data.usesFreightFunding ? (
-        <FreightFinancePanel key={packageId} packageId={packageId} revision={pkg.revision} packageHistory={packageHistory}
-          onRefresh={async () => { await load(); await invalidateLogistics(); }} />
-      ) : <PackageConsultations history={packageHistory} />}
+      {error && <p role="alert" className="form-error">{error}</p>}
+      {pkg.reviewState === "pending_review" && <p className="orders-package-review-notice">
+        Para confirmar o pacote, registre a chegada e a conta dos itens em <Link href="/orders">Pedidos</Link>.
+      </p>}
+
+      <section id="package-panel-products" role="tabpanel" aria-labelledby="package-tab-products" hidden={activeTab !== "products"} className="package-v22-overview">
+        <section className="package-v22-card" aria-labelledby="orders-package-content-title">
+          <h2 id="orders-package-content-title">Produtos</h2>
+          <p>{contentSummary}</p>
+          {editable && mounting && hasUnits && <Button id="package-close-content" size="sm" variant={freightPaid ? "default" : "outline"} onClick={() => setAction("close_content")}>Fechar conteúdo</Button>}
+          {hasUnits && <Button ref={contentTrigger} type="button" variant="outline" aria-haspopup="dialog" onClick={() => setContentOpen(true)}>Ver produtos do pacote ({packageItems.length})</Button>}
+        </section>
+      </section>
+
+      <FreightFinancePanel key={packageId} packageId={packageId} revision={pkg.revision} packageHistory={packageHistory}
+        showManagement={activeTab === "participants"} renderOverview={finance => <section id="package-panel-overview" role="tabpanel" aria-labelledby="package-tab-overview" hidden={activeTab !== "overview"}>{renderOverview(finance)}</section>}
+        onRefresh={async () => { await load(); await invalidateLogistics(); }} />
+
+      <DialogSurface title="Encerramento financeiro" open={closingOpen} onOpenChange={setClosingOpen}>
+        {pkg.financialClosedAt
+          ? <p>Custos encerrados em {formatRecordedAt(pkg.financialClosedAt)}. Consulte os registros em Histórico e recibos.</p>
+          : <><p>Resolva as pendências antes de encerrar os custos do pacote.</p><ul>{closeBlockers.map(reason => <li key={reason}>{reason}</li>)}</ul></>}
+      </DialogSurface>
+
       <Surface
         title="Rateios por participante"
         open={allocationsOpen}
@@ -901,7 +801,7 @@ export function LogisticsPackageDetail({
               : editable && canCloseFinancial && <Button variant="outline" onClick={() => setAction("close_financial")}>Encerrar custos</Button>}
           </div>
           {!pkg.financialClosedAt && editable && !canCloseFinancial && (
-            <p className="muted">Encerre após fechar o conteúdo e resolver frete e Receita.</p>
+            <ul>{closeBlockers.map(reason => <li key={reason}>{reason}</li>)}</ul>
           )}
           <div className="orders-charge-controls">
             <article className="orders-charge-control">
@@ -1101,6 +1001,7 @@ export function LogisticsPackageDetail({
               {freightActionLabel}
             </Button>
           )}
+          <Button type="button" variant="outline" onClick={() => { setMoreActionsOpen(false); setActionsOpen(true); }}>Ver ações do pacote</Button>
           <Button
             type="button"
             variant="outline"
@@ -1283,7 +1184,9 @@ export function LogisticsPackageDetail({
             <>
               <label>
                 Valor em reais
-                <input name="amount" required inputMode="decimal" placeholder="0,00" />
+                <input name="amount" required inputMode="decimal" placeholder="0,00" defaultValue={
+                  (action === "customs" ? customs : freight) == null ? "" : formatMoney((action === "customs" ? customs : freight)!).replace(/[^\d,]/g, "")
+                } />
               </label>
               <label>
                 Forma de pagamento
@@ -1301,12 +1204,12 @@ export function LogisticsPackageDetail({
                     min="0"
                     max="100"
                     step="0.01"
-                    defaultValue="0"
+                    defaultValue={pkg.freightFeeBps == null ? "" : pkg.freightFeeBps / 100}
                     required
                   />
                 </label>
               )}
-              <p>Confirme apenas um pagamento efetivamente realizado. Zero registra isenção explícita.</p>
+              <p>Confirme o valor do pagamento realizado.</p>
             </>
           )}
           {(action === "record_freight" || action === "record_customs") && (
@@ -1322,12 +1225,15 @@ export function LogisticsPackageDetail({
               </label>
               <label>
                 Valor conhecido em reais
-                <input name="amount" inputMode="decimal" placeholder="0,00" />
+                <input name="amount" inputMode="decimal" placeholder="0,00" defaultValue={
+                  action === "record_freight" && freight !== null ? formatMoney(freight).replace(/[^\d,]/g, "") : ""
+                } />
               </label>
               {action === "record_freight" && (
                 <label>
                   Taxa informada (%)
-                  <input name="fee" type="number" min="0" max="100" step="0.01" defaultValue="0" />
+                  <input name="fee" type="number" min="0" max="100" step="0.01" defaultValue={pkg.freightFeeBps == null ? "" : pkg.freightFeeBps / 100} />
+                  <small>Deixe em branco se a taxa ainda for desconhecida.</small>
                 </label>
               )}
             </>

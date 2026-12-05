@@ -1,8 +1,9 @@
 "use client";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import * as Menu from "@radix-ui/react-dropdown-menu";
-import { ArrowLeftRight, Ellipsis, Wallet } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, Ellipsis, Wallet } from "lucide-react";
 import { Avatar } from "@/components/shared";
 import { favoriteAvatarTone } from "@/components/favorites/favorite-people";
 import { LoadingStatus, PendingLabel, Skeleton } from "@/components/ui/loading";
@@ -127,9 +128,12 @@ function FinanceMenu({ label, children }: { label: string; children: ReactNode }
   </Menu.Root>;
 }
 
-function Participant({ id, name }: { id: string; name: string }) {
+function Participant({ id, name, image }: { id: string; name: string; image?: string | null }) {
+  const [failedImage, setFailedImage] = useState<string>();
   return <span className="package-person">
-    <span className="package-person-avatar" data-tone={favoriteAvatarTone(id)}><Avatar name={name} /></span>
+    <span className="package-person-avatar" data-tone={favoriteAvatarTone(id)}>{image && image !== failedImage
+      ? <Image src={image} alt="" unoptimized width={28} height={28} onError={() => setFailedImage(image)} />
+      : <Avatar name={name} />}</span>
     <strong>{name}</strong>
   </span>;
 }
@@ -183,11 +187,23 @@ function FundingDistribution({ people, person, format, net }: {
   </div>;
 }
 
-export function FreightFinancePanel({ packageId, revision, onRefresh, packageHistory }: {
+export type FreightOverview = {
+  funding: ReactNode;
+  settlementContext?: string;
+  settlementValue?: ReactNode;
+  receivableOnly?: boolean;
+  onPayment?: () => void;
+  onHistory: () => void;
+  onCalculation?: () => void;
+};
+
+export function FreightFinancePanel({ packageId, revision, onRefresh, packageHistory, renderOverview, showManagement = true }: {
   packageId: string;
   revision: number;
   onRefresh: () => Promise<void>;
   packageHistory: ReactNode;
+  renderOverview?: (finance: FreightOverview) => ReactNode;
+  showManagement?: boolean;
 }) {
   const {data} = useWorkspace();
   const [value, setValue] = useState<Finance | null>(null);
@@ -198,6 +214,7 @@ export function FreightFinancePanel({ packageId, revision, onRefresh, packageHis
   const [receipt, setReceipt] = useState<ReceiptAction | null>(null);
   const [refundAction, setRefundAction] = useState<{ refundId?: string } | null>(null);
   const [consultation, setConsultation] = useState<Consultation | null>(null);
+  const [beneficiariesOpen, setBeneficiariesOpen] = useState(false);
   const [receiptFeedback, setReceiptFeedback] = useState(0);
   const settlementEntry = useRef<HTMLButtonElement>(null);
   const receiptTrigger = useRef<HTMLElement | null>(null);
@@ -206,7 +223,7 @@ export function FreightFinancePanel({ packageId, revision, onRefresh, packageHis
   const priorPending = useRef<Map<string, number> | null>(null);
   const pendingSignature = value?.settlement?.claims.filter(row => row.current && row.outstandingMinor > 0)
     .slice(0, 2).map(row => row.id).join("|") ?? "";
-  const consultationTrigger = useRef<HTMLElement | null>(null);
+  const [consultationTrigger, setConsultationTrigger] = useState<HTMLElement | null>(null);
   const latestRequest = useRef(0);
   const initialAnchor = useRef(false);
   const url = `/api/logistics/packages/${packageId}/finance`;
@@ -241,7 +258,8 @@ export function FreightFinancePanel({ packageId, revision, onRefresh, packageHis
   }, [load, revision]);
 
   function openConsultation(next: Consultation) {
-    consultationTrigger.current = document.activeElement as HTMLElement;
+    setConsultationTrigger(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    if (next === "funding") setBeneficiariesOpen(false);
     setConsultation(next);
   }
 
@@ -283,7 +301,7 @@ export function FreightFinancePanel({ packageId, revision, onRefresh, packageHis
   }, [pendingSignature]);
 
   function openReceipt(next: ReceiptAction) {
-    receiptTrigger.current = consultation ? consultationTrigger.current : document.activeElement as HTMLElement;
+    receiptTrigger.current = consultation ? consultationTrigger : document.activeElement as HTMLElement;
     receiptSucceeded.current = false;
     setReceiptFeedback(0);
     setConsultation(null);
@@ -314,6 +332,19 @@ export function FreightFinancePanel({ packageId, revision, onRefresh, packageHis
   };
   const person = (id: string) => data.members.find(row => row.id === id)?.name ?? "Participante";
 
+  if (!value && !showManagement && renderOverview) return <>
+    {renderOverview({
+      funding: <section className="package-v22-card" data-neutral="true"><h2>Financiamento do frete</h2>
+        {error ? <><p role="alert">{error}</p><Button variant="outline" onClick={() => void load()}>Tentar novamente</Button></>
+          : <LoadingStatus>Carregando financiamento…</LoadingStatus>}
+      </section>,
+      onHistory: () => openConsultation("history"),
+    })}
+    <PackageSurface key="consultation" sheet title="Histórico e recibos" open={consultation === "history"}
+      onOpenChange={open => { if (!open) setConsultation(null); }} className="financial-sheet package-finance-consultation" returnFocusTo={{ current: consultationTrigger }}>
+      {packageHistory}
+    </PackageSurface>
+  </>;
   if (!value) return <>
     <section className="package-finance" aria-labelledby="package-finance-title">
       <h2 id="package-finance-title">Gestão financeira</h2>
@@ -360,18 +391,72 @@ export function FreightFinancePanel({ packageId, revision, onRefresh, packageHis
     funding: "Detalhes do financiamento",
     settlement: "Acertos do frete",
     calculation: "Memória de cálculo",
-    history: "Histórico do pacote",
+    history: "Histórico e recibos",
   };
-  const fundingRecords = payment && <ul className="financial-history">
-    {freight.sources.map(source => <li key={source.id}>
-      <strong>{person(source.personId)}</strong>
-      <p>{source.kind === "balance" ? "Saldo próprio" : source.kind === "topup_fee" ? "Taxa de recarga" : source.kind === "pix" ? "PIX externo" : "Cartão externo"}</p>
-      {source.kind !== "topup_fee" && <p>Principal na moeda do frete {nativeFormat(source.nativeMinor)}</p>}
-      <p>Base histórica {formatBrlMinor(source.principalBrlCents)} · taxa {formatBrlMinor(source.feeBrlCents)}</p>
-    </li>)}
-  </ul>;
+  const originalFunding = freight.originalSources;
+  const historicalParticipant = (id: string) => {
+    const member = freight.participants.find(row => row.id === id);
+    return <Participant id={id} name={member?.name ?? person(id)} image={member?.image} />;
+  };
+  const funderIds = [...new Set(originalFunding.map(row => row.personId))];
+  const fundingSourceLabels = { balance: "Saldo HubBuy", pix: "PIX externo", card: "Cartão externo", topup_fee: "Taxa de recarga" };
+  const historicalTotal = payment ? payment.principalBrlCents + payment.feeBrlCents : 0;
+  const allocationsByBeneficiary = new Map<string, number>();
+  const sourceOwners = new Map(originalFunding.map(row => [row.id, row.personId]));
+  let selfFunded = 0;
+  for (const row of freight.historicalAllocation) {
+    if (sourceOwners.get(row.sourceId) === row.personId) selfFunded += row.cents;
+    else allocationsByBeneficiary.set(row.personId, (allocationsByBeneficiary.get(row.personId) ?? 0) + row.cents);
+  }
+  const othersFunded = [...allocationsByBeneficiary.values()].reduce((total, amount) => total + amount, 0);
+  const fundingSplitKnown = selfFunded + othersFunded === historicalTotal;
+  const conversion = settlement?.latest?.paymentId === payment?.id ? settlement?.latest : undefined;
+  const paymentOperation = payment && freight.operations.find(row => row.id === payment.operationId);
+  const historicalRate = payment?.nativeCurrency === "CNY" ? new Intl.NumberFormat("pt-BR", {
+    style: "currency", currency: "BRL", maximumFractionDigits: 4,
+  }).format(payment.principalBrlCents / payment.nativeMinor) : null;
+  const historicalSplit = fundingSplitKnown && historicalTotal > 0 && <>
+    <div className="package-v22-funding-bar" aria-hidden="true"><span style={{ width: `${selfFunded / historicalTotal * 100}%` }} /></div>
+    <dl className="package-v22-funding-split">
+      <div><dt>Parcela própria</dt><dd>{formatBrlMinor(selfFunded)}</dd></div>
+      <div><dt>Financiado para outros</dt><dd>{formatBrlMinor(othersFunded)}</dd></div>
+    </dl>
+  </>;
+  const fundingContext = freight.pkg.freightState === "no_charge" ? "Frete sem cobrança."
+    : freight.pkg.freightCents === null ? "Aguardando orçamento do frete."
+    : freight.pkg.freightFeeCents === null ? "Aguardando informação da taxa do frete."
+    : noPayment;
+  const due = (role: "debtorId" | "creditorId") => (["BRL", "CNY"] as const).flatMap(currency => {
+    const total = pending.filter(row => row[role] === data.currentUser.id && row.currency === currency)
+      .reduce((amount, row) => amount + row.outstandingMinor, 0);
+    return total ? [currency === "BRL" ? formatBrlMinor(total) : formatCnyMinor(total)] : [];
+  });
+  const payable = due("debtorId");
+  const receivable = due("creditorId");
+  const settlementContext = settlement?.needsReview ? "Acerto precisa de revisão"
+    : settlement?.latest ? pending.length ? "Acerto em aberto" : "Saldo quitado"
+    : payment ? "Sem acerto vigente" : freight.pkg.freightPaidAt ? "Vincule o pagamento para conferir os repasses" : undefined;
+  const settlementValue = [...payable.map(amount => `A pagar · ${amount}`), ...receivable.map(amount => `A receber · ${amount}`)];
 
   return <>
+    {renderOverview?.({
+      funding: <section className="package-v22-card package-v22-funding" data-neutral={!payment}>
+        <h2>{payment ? <button type="button" onClick={() => openConsultation("funding")} aria-haspopup="dialog">Financiamento do frete <ChevronRight size={16} aria-hidden="true" /></button> : "Financiamento do frete"}</h2>
+        {payment ? <>
+          <div className="package-v22-funding-summary"><div><small>Valor financiado</small><strong>{formatBrlMinor(historicalTotal)}</strong></div>
+            <div><ul className="package-v22-funders">{funderIds.map(id => <li key={id}>{historicalParticipant(id)}</li>)}</ul></div></div>
+          {historicalSplit}
+        </> : <p>{fundingContext}</p>}
+        {error && <p role="alert">{error} <button type="button" onClick={() => void load()}>Tentar novamente</button></p>}
+      </section>,
+      settlementContext,
+      settlementValue: settlementValue.length ? settlementValue.map(line => <span className="block" key={line}>{line}</span>) : undefined,
+      receivableOnly: receivable.length > 0 && payable.length === 0,
+      onPayment: mutable && accountReady && !error && !payment ? () => setAction("freight") : undefined,
+      onHistory: () => openConsultation("history"),
+      onCalculation: freight.payments.length ? () => openConsultation("calculation") : undefined,
+    })}
+    {showManagement && <div id="package-panel-participants" role={renderOverview ? "tabpanel" : undefined} aria-labelledby={renderOverview ? "package-tab-participants" : undefined}>
     <section className="package-finance" aria-labelledby="package-finance-title">
       <h2 id="package-finance-title">Gestão financeira</h2>
       <p className="package-section-description">Financiamento e acertos entre participantes.</p>
@@ -467,17 +552,54 @@ export function FreightFinancePanel({ packageId, revision, onRefresh, packageHis
 
     <PackageConsultations onHistory={() => openConsultation("history")}
       onCalculation={() => openConsultation("calculation")} />
+    </div>}
 
-    <PackageSurface sheet open={!!consultation} title={consultation ? historyTitle[consultation] : "Consulta"}
-      onOpenChange={open => { if (!open) setConsultation(null); }} className="financial-sheet package-finance-consultation" returnFocusTo={consultationTrigger}>
+    <PackageSurface key="consultation" sheet={consultation !== "funding"} open={!!consultation} title={consultation ? historyTitle[consultation] : "Consulta"}
+      onOpenChange={open => { if (!open) setConsultation(null); }} className={consultation === "funding" ? "package-v22-funding-dialog" : "financial-sheet package-finance-consultation"} returnFocusTo={{ current: consultationTrigger }}>
       {consultation === "funding" && payment && <>
-        <h3>Participantes</h3>
-        <ul className="package-finance-people">{funding.people.map(row => <li key={row.personId}>
-          <Participant id={row.personId} name={person(row.personId)} /><strong>{nativeFormat(row.nativeMinor)}</strong>
-        </li>)}</ul>
-        <h3>Fontes vigentes do financiamento</h3>
-        {fundingRecords}
-        <p>Pagamento registrado em {formatRecordedAt(freight.operations.find(row => row.id === payment.operationId)?.recordedAt)}.</p>
+        <div className="package-v22-funding-hero">
+          <div><small>Total financiado</small><strong>{formatBrlMinor(historicalTotal)}</strong></div>
+          <span>Registrado</span>
+          <ul className="package-v22-funders">{funderIds.map(id => {
+            const sources = originalFunding.filter(source => source.personId === id);
+            const total = sources.reduce((sum, source) => sum + source.principalBrlCents + source.feeBrlCents, 0);
+            return <li key={id}>
+              <div>{historicalParticipant(id)}<small>{[...new Set(sources.map(source => fundingSourceLabels[source.kind]))].join(" · ")}</small></div>
+              <strong>{formatBrlMinor(total)}</strong>
+            </li>;
+          })}</ul>
+        </div>
+        <section className="package-v22-funding-breakdown">
+          <button type="button" aria-expanded={beneficiariesOpen} aria-controls="funding-beneficiaries" onClick={() => setBeneficiariesOpen(!beneficiariesOpen)}>
+            Distribuição do financiamento <ChevronRight size={15} aria-hidden="true" />
+          </button>
+          {historicalSplit}
+          <div id="funding-beneficiaries" hidden={!beneficiariesOpen}>
+            {freight.historicalAllocation.length > 0 ? <ul className="package-finance-people">{[...new Set(freight.historicalAllocation.map(row => row.personId))].map(id => <li key={id}>
+              {historicalParticipant(id)}<strong>{formatBrlMinor(freight.historicalAllocation.filter(row => row.personId === id).reduce((total, row) => total + row.cents, 0))}</strong>
+            </li>)}</ul> : <p>Distribuição por beneficiário indisponível.</p>}
+          </div>
+        </section>
+        <section className="package-v22-payment-composition"><h3>Composição do pagamento</h3>
+          <dl>
+            <div><dt>Frete internacional</dt><dd>{formatBrlMinor(payment.principalBrlCents)}</dd></div>
+            <div><dt>Taxa do frete</dt><dd>{formatBrlMinor(payment.feeBrlCents)}</dd></div>
+          </dl>
+        </section>
+        <details><summary>Conversão monetária</summary>
+          <p>{nativeFormat(payment.nativeMinor)} · {formatBrlMinor(payment.principalBrlCents)} de principal histórico</p>
+          {historicalRate && <p>Equivalência implícita de {historicalRate}/CNY.</p>}
+          {paymentOperation?.occurredAt && <p>Pagamento em {formatRecordedAt(paymentOperation.occurredAt)}.</p>}
+          {conversion?.fromCnyMinor && conversion.toBrlCents && <div>
+            <p>Referência do acerto · {formatCnyMinor(conversion.fromCnyMinor)} para {formatBrlMinor(conversion.toBrlCents)}</p>
+            {conversion.pairDate && <p>{formatRecordedAt(conversion.pairDate)}</p>}
+            {conversion.pairReason && <p>{conversion.pairReason}</p>}
+            {conversion.pairTopupId && <p>Referência vinculada a uma recarga HubBuy.</p>}
+          </div>}
+        </details>
+        {freight.pkg.accountId
+          ? <Link className="package-finance-link" href={{ pathname: "/packages/accounts", query: { account: freight.pkg.accountId, package: packageId }, hash: "hubbuy-statement-title" }}>Histórico de créditos</Link>
+          : <button type="button" className="package-finance-link" onClick={() => setConsultation("history")}>Histórico de créditos</button>}
       </>}
       {consultation === "settlement" && settlement && <div className="financial-section">
         <p>Frete e taxa são distribuídos por unidade física e pelos pesos preservados do item. O acerto convertido pode diferir do custo histórico em BRL.</p>

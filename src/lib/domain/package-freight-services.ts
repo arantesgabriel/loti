@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc,desc, eq, inArray } from "drizzle-orm";
+import { and, asc,desc, eq, inArray, sum } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDatabase } from "../db/connection";
 import * as s from "../db/schema";
@@ -167,14 +167,28 @@ export function packageFreightServices(db: AppDatabase, actorId: string, workspa
       const context = await freightContext(tx, actorId, packageId, workspaceId), content = await freightContent(tx, packageId,true);
       const payments = await tx.select().from(f.freightPayments).where(eq(f.freightPayments.packageId, packageId));
       const paymentReversals=payments.length?await tx.select().from(f.freightReversals).where(inArray(f.freightReversals.paymentId,payments.map(row=>row.id))):[];
-      const net=context.payment?await netFreightSources(tx,context.payment.id):{sources:[],refunds:[],active:[],reversals:[]};
+      const net=context.payment?await netFreightSources(tx,context.payment.id):{sources:[],originalSources:[],refunds:[],active:[],reversals:[]};
+      const allocations = f.freightAllocations;
+      const historicalAllocation = context.payment ? await tx.select({
+        sourceId: allocations.sourceId,
+        personId: allocations.personId,
+        cents: sum(allocations.amountMinor).mapWith(Number),
+      }).from(allocations).where(and(
+        eq(allocations.paymentId, context.payment.id),
+        eq(allocations.contentHash, context.payment.contentHash),
+        inArray(allocations.component, ["historical", "fee"]),
+      )).groupBy(allocations.sourceId, allocations.personId).all() : [];
+      const participantIds = [...new Set([...net.originalSources, ...historicalAllocation].map(row => row.personId))];
+      const participants = participantIds.length ? await tx.select({
+        id: s.user.id, name: s.user.name, image: s.user.image,
+      }).from(s.user).where(inArray(s.user.id, participantIds)).all() : [];
       const sources=net.sources;
       const operationIds=[...payments.map(row=>row.operationId),...paymentReversals.map(row=>row.operationId),...net.refunds.map(row=>row.operationId),...net.reversals.map(row=>row.operationId)];
       const operations=operationIds.length?await tx.select().from(s.financialOperations).where(inArray(s.financialOperations.id,operationIds)):[];
       const account = context.pkg.accountId ? await calculateHubBuyBalanceState(tx, context.pkg.accountId) : null;
       const linkedDebits=context.pkg.accountId?await tx.select({id:s.hubbuyBalanceConsumptions.debitEntryId}).from(f.freightSources).innerJoin(s.hubbuyBalanceConsumptions,eq(s.hubbuyBalanceConsumptions.id,f.freightSources.consumptionId)).innerJoin(f.freightPayments,eq(f.freightPayments.id,f.freightSources.paymentId)).innerJoin(s.logisticsPackages,and(eq(s.logisticsPackages.id,f.freightPayments.packageId),eq(s.logisticsPackages.accountId,context.pkg.accountId),eq(s.logisticsPackages.workspaceId,workspaceId))):[];
       const eligibleLegacyDebits=account?account.entries.filter(row=>row.direction==="debit" && row.sourceType==="manual_adjustment"&&!linkedDebits.some(link=>link.id===row.id)&&!account.entries.some(credit=>credit.direction==="credit"&&credit.reversalOfEntryId===row.id)).map(row=>({id:row.id,sequence:row.sequence,amountCnyMinor:row.amountCnyMinor,historicalBrlCents:row.historicalBrlCents})):[];
-      return { ...context, content, payments,paymentReversals, sources, operations,refunds:net.refunds,refundReversals:net.reversals,activeRefundIds:net.active.map(row=>row.id),eligibleLegacyDebits, account: account ? { account: account.account, rights: account.rights, availableShares: account.availableShares.map(row => ({ ...row, sequence: account.entries.find(entry => entry.id === row.creditEntryId)!.sequence })), reconciled: account.reconciled } : null };
+      return { ...context, content, payments,paymentReversals, sources, originalSources: net.originalSources, historicalAllocation, participants, operations,refunds:net.refunds,refundReversals:net.reversals,activeRefundIds:net.active.map(row=>row.id),eligibleLegacyDebits, account: account ? { account: account.account, rights: account.rights, availableShares: account.availableShares.map(row => ({ ...row, sequence: account.entries.find(entry => entry.id === row.creditEntryId)!.sequence })), reconciled: account.reconciled } : null };
     });
   }
   async function allocations(packageId:string,paymentId:string,offset=0){

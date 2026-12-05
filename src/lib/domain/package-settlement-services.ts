@@ -44,6 +44,22 @@ function outstanding(claim: typeof f.settlementClaims.$inferSelect, rows: Awaite
   return claim.amountMinor - rows.allocations.filter(row => row.claimId === claim.id && rows.activeReceipts.some(receipt => receipt.id === row.receiptId)).reduce((sum, row) => sum + row.amountBrlCents, 0);
 }
 
+export async function packagesWithOutstandingFreight(db: Pick<AppDatabase, "select">, packageIds: string[]) {
+  if (packageIds.length === 0) return new Set<string>();
+  const versions = await db.select({ id: f.settlementVersions.id, packageId: f.settlementVersions.packageId })
+    .from(f.settlementVersions).where(inArray(f.settlementVersions.packageId, packageIds)).orderBy(desc(f.settlementVersions.sequence));
+  const latestByPackage = new Map<string, string>();
+  for (const version of versions) {
+    if (!latestByPackage.has(version.packageId)) latestByPackage.set(version.packageId, version.id);
+  }
+  const pending = new Set<string>();
+  for (const [packageId, versionId] of latestByPackage) {
+    const rows = await readSettlementRows(db, packageId);
+    if (rows.claims.some(claim => claim.versionId === versionId && outstanding(claim, rows) > 0)) pending.add(packageId);
+  }
+  return pending;
+}
+
 export function packageSettlementServices(db: AppDatabase, actorId: string, workspaceId: string) {
   async function issue(packageId: string, input: unknown, previewOnly = false) {
     const command = issueSchema.parse(input);

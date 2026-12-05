@@ -3,8 +3,9 @@ import { z } from "zod";
 import type { AppDatabase } from "../db/connection";
 import * as s from "../db/schema";
 import { authorization } from "./authorization";
-import { DomainError } from "./errors";
 import { logisticsPackageServices } from "./logistics-package-services";
+import { packageCostComposition } from "./logistics-package-cost-composition";
+import { packagesWithOutstandingFreight } from "./package-settlement-services";
 import { readDatabaseSnapshot } from "../db/read-snapshot";
 
 const filters = ["all", "pending", "preparing", "sent", "received", "content_closed", "review", "closed"] as const;
@@ -27,7 +28,7 @@ export type PackagePendingAction = {
   href: string;
 };
 
-type PackageDetail = Awaited<ReturnType<ReturnType<typeof logisticsPackageServices>["get"]>>;
+type PackageDetail = Awaited<ReturnType<ReturnType<typeof logisticsPackageServices>["getFromSnapshot"]>>;
 type PackageRow = {
   pkg: typeof s.logisticsPackages.$inferSelect;
   unitCount: number;
@@ -36,9 +37,8 @@ type PackageRow = {
   lastActivityAt: Date | null;
   costSummary: {
     knownCents: number;
-    state: "closed" | "partial" | "pending" | "known" | "empty";
-    title: string;
-    description: string;
+    complete: boolean;
+    hasKnownCost: boolean;
   };
   pendingActions: PackagePendingAction[];
 };
@@ -49,12 +49,6 @@ const noop = (value: Date | null | undefined) => value?.getTime() ?? null;
 function latestDate(...values: (Date | null | undefined)[]) {
   const dates = values.flatMap(value => value ? [value] : []);
   return dates.length ? new Date(Math.max(...dates.map(value => value.getTime()))) : null;
-}
-
-function moneySum(values: number[]) {
-  const total = values.reduce((sum, value) => sum + BigInt(value), 0n);
-  if (total > BigInt(Number.MAX_SAFE_INTEGER)) throw new DomainError("O total do pacote excede o limite seguro de valores.", 409);
-  return Number(total);
 }
 
 function addAction(actions: PackagePendingAction[], action: PackagePendingAction) {
@@ -174,46 +168,6 @@ function makeActions(
   return actions;
 }
 
-function makeCostSummary(pkg: typeof s.logisticsPackages.$inferSelect, detail: PackageDetail | null, actions: PackagePendingAction[]) {
-  const activeLegacy = detail?.legacyProjections.filter(row => row.active) ?? [];
-  const valuation = detail?.listValuation ?? detail?.valuation;
-  const inherited = valuation?.items.flatMap(item => item.components.flatMap(component => component.units.map(unit => unit.amountCents))) ?? [];
-  const newCharges = valuation?.charges.map(row => row.amountCents) ?? [];
-  const legacyCharges = activeLegacy.map(row => row.knownCents);
-  const directCharges = detail && !valuation ? [
-    ...(detail.ownership.freight && detail.pkg.freightState === "known" ? [detail.pkg.freightCents ?? 0, detail.pkg.freightFeeCents ?? 0] : []),
-    ...(detail.ownership.customs && detail.pkg.customsState === "known" ? [detail.pkg.customsCents ?? 0] : []),
-  ] : [];
-  const knownCents = moneySum([...inherited, ...newCharges, ...legacyCharges, ...directCharges]);
-  const financialActions = actions.filter(row => row.kind !== "logistics");
-  const unresolvedFinancialActions = financialActions.filter(row => row.key !== "close-financial");
-  const freight = detail ? getChargeState(detail, "freight") : null;
-  const customs = detail ? getChargeState(detail, "customs") : null;
-  const paymentStatus = [
-    freight?.paid ? "Frete Brasil pago" : freight?.noCharge ? "Frete sem cobrança" : freight?.state === "pending" ? "Frete sem valor informado" : freight?.known ? "Frete sem pagamento" : null,
-    customs?.paid ? "Receita paga" : customs?.noCharge ? "Receita sem cobrança" : customs?.state === "pending" ? "Receita sem valor informado" : customs?.known ? "Receita sem pagamento" : null,
-  ].filter((value): value is string => !!value);
-  const pendingDescription = unresolvedFinancialActions[0]?.label ?? financialActions[0]?.label ?? actions[0]?.label;
-  const description = pkg.financialClosedAt && unresolvedFinancialActions.length === 0
-    ? "Sem pendências"
-    : knownCents > 0 && unresolvedFinancialActions.length > 0
-      ? `Parcial · ${paymentStatus.find(value => value.includes("sem valor informado") || value.includes("sem pagamento")) ?? pendingDescription ?? "custos sem valor informado"}`
-      : unresolvedFinancialActions.length > 0
-        ? pendingDescription ?? "Encargos pendentes"
-        : paymentStatus[0] ?? (actions.length ? actions[0].label : "Sem pendências");
-  const state = pkg.financialClosedAt && unresolvedFinancialActions.length === 0
-    ? "closed"
-    : unresolvedFinancialActions.length && knownCents > 0
-      ? "partial"
-      : unresolvedFinancialActions.length
-        ? "pending"
-        : knownCents > 0
-          ? "known"
-          : "empty";
-  const title = state === "closed" ? "Custos encerrados" : state === "pending" ? "Encargos pendentes" : state === "empty" ? (actions.length ? "Ações pendentes" : "Custos sem valor informado") : "";
-  return { knownCents, state, title, description } as const;
-}
-
 function passesFilter(row: PackageRow, filter: PackageListQuery["filter"], pendingOnly: boolean) {
   if (pendingOnly && row.pendingActions.length === 0) return false;
   switch (filter) {
@@ -309,6 +263,7 @@ export async function listLogisticsPackages(db: AppDatabase, userId: string, inp
     for (const manifest of manifests) manifestsByPackage.set(manifest.packageId, [...(manifestsByPackage.get(manifest.packageId) ?? []), manifest]);
 
     const packageServices = logisticsPackageServices(db, userId);
+    const outstandingFreight = await packagesWithOutstandingFreight(tx, packageIds);
     const rows: PackageRow[] = [];
     for (const pkg of packages) {
       const activeReservations = activeReservationsByPackage.get(pkg.id) ?? [];
@@ -352,8 +307,18 @@ export async function listLogisticsPackages(db: AppDatabase, userId: string, inp
       const activePositions = positions.filter(row => activeIds.has(row.costItemId));
       const activeRefunds = refunds.filter(row => activeIds.has(row.costItemId));
       const activeProductCharges = charges.filter(row => row.chargeType === "products" && activeCosts.some(item => item.orderId === row.orderId));
-      const actions = makeActions(pkg, detail, activeReservations, costItems, costsById, activeProductCharges, trackings, activeParticipants, activePositions, accounts, activeRefunds);
-      const costSummary = makeCostSummary(pkg, detail, actions);
+      const hasOutstandingFreight = outstandingFreight.has(pkg.id);
+      const actions = makeActions(pkg, detail, activeReservations, costItems, costsById, activeProductCharges, trackings, activeParticipants, activePositions, accounts, activeRefunds)
+        .filter(action => !hasOutstandingFreight || action.key !== "close-financial");
+      if (hasOutstandingFreight) {
+        actions.push({ key: "freight:settlement", label: "Repasses do frete", kind: "cost", href: `/packages/detail/${encodeURIComponent(pkg.id)}#acerto-frete` });
+      }
+      const composition = detail ? packageCostComposition(detail) : null;
+      const costSummary = {
+        knownCents: composition?.knownCents ?? 0,
+        complete: composition?.complete ?? false,
+        hasKnownCost: composition?.hasKnownCost ?? false,
+      };
       rows.push({
         pkg,
         unitCount: activeReservations.length,

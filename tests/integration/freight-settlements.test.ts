@@ -15,6 +15,8 @@ import { hubbuyBalanceServices } from "@/lib/domain/hubbuy-balance-services";
 import { hubbuyTopupServices } from "@/lib/domain/hubbuy-topup-services";
 import { packageFreightServices } from "@/lib/domain/package-freight-services";
 import { packageSettlementServices } from "@/lib/domain/package-settlement-services";
+import { packageCostComposition } from "@/lib/domain/logistics-package-cost-composition";
+import { listLogisticsPackages } from "@/lib/domain/logistics-package-list";
 import { freightRefundServices } from "@/lib/domain/freight-refunds";
 import {ensurePersonalWorkspace} from "@/lib/domain/personal-workspaces";
 let f: Fixture;
@@ -291,13 +293,48 @@ describe("complete freight funding and manual settlement", () => {
     expect(issued.claims).toMatchObject([{ debtorId: "alice", creditorId: "bob", currency: "BRL", amountMinor: 379 }]);
     let view = await x.settlement.get(x.packageId), current = await x.logistics.get(x.packageId);
     const claim = view.claims.find(row => row.current)!;
+    await x.logistics.execute(x.packageId, "customs-paid", {
+      operation: "pay_charge", charge: "customs", amountCents: 4500, paymentMethod: "pix", feeBps: 0,
+      expectedRevision: current.pkg.revision, reason: "Pagamento sintético da Receita", confirmed: true,
+    });
+    current = await x.logistics.get(x.packageId);
+    expect(current.hasOutstandingFreight).toBe(true);
+    const capturedFunding = await x.freight.get(x.packageId);
+    const capturedCost = packageCostComposition(current);
+    expect(capturedFunding.historicalAllocation.reduce((total, row) => total + row.cents, 0)).toBe(758);
+    const close = () => x.logistics.execute(x.packageId, "close-blocked", {
+      operation: "close_financial", expectedRevision: current.pkg.revision, reason: "Conferência de encerramento", confirmed: true,
+    });
+    await expect(close()).rejects.toMatchObject({ status: 409, code: "FREIGHT_REPAYMENTS_OUTSTANDING" });
     const receipt = { expectedRevision: current.pkg.revision, idempotencyKey: "partial", occurredAt: "2026-11-12T12:30:00Z", reason: "Synthetic actual partial transfer", versionId: issued.versionId!, debtorId: "alice", creditorId: "bob", amountBrlCents: 100, allocations: [{ claimId: claim.id, amountBrlCents: 100 }], confirmedExcess: false, returnsReceiptId: null, externalReference: "synthetic-transfer-1" };
-    await x.settlement.recordReceipt(x.packageId, receipt);
+    const partialReceipt = await x.settlement.recordReceipt(x.packageId, receipt);
     expect(await x.settlement.recordReceipt(x.packageId, receipt)).toMatchObject({ replayed: true });
     view = await x.settlement.get(x.packageId); expect(view.claims.find(row => row.current)?.outstandingMinor).toBe(279);
     current = await x.logistics.get(x.packageId);
+    await expect(close()).rejects.toMatchObject({ status: 409, code: "FREIGHT_REPAYMENTS_OUTSTANDING" });
+    const partiallySettled = await x.freight.get(x.packageId);
+    expect(partiallySettled.historicalAllocation).toEqual(capturedFunding.historicalAllocation);
+    expect(partiallySettled.originalSources).toEqual(capturedFunding.originalSources);
+    expect(packageCostComposition(current)).toEqual(capturedCost);
+    const pendingActions = (await listLogisticsPackages(f.db, "alice", {})).rows.find(row => row.pkg.id === x.packageId)!.pendingActions;
+    expect(pendingActions.map(action => action.key)).toContain("freight:settlement");
+    expect(pendingActions.map(action => action.key)).not.toContain("close-financial");
     await x.settlement.recordReceipt(x.packageId, { ...receipt, expectedRevision: current.pkg.revision, idempotencyKey: "rest", externalReference: "synthetic-transfer-2", amountBrlCents: 279, allocations: [{ claimId: claim.id, amountBrlCents: 279 }] });
     view = await x.settlement.get(x.packageId); expect(view.claims.find(row => row.current)?.outstandingMinor).toBe(0);
+    expect((await listLogisticsPackages(f.db, "alice", {})).rows.find(row => row.pkg.id === x.packageId)?.pendingActions)
+      .not.toContainEqual(expect.objectContaining({ key: "freight:settlement" }));
+    current = await x.logistics.get(x.packageId);
+    expect(current.hasOutstandingFreight).toBe(false);
+    await close();
+    current = await x.logistics.get(x.packageId);
+    expect(current.pkg.financialClosedAt).toBeTruthy();
+    await expect(x.settlement.reverseReceipt(x.packageId, {
+      idempotencyKey: "reverse-after-close", expectedRevision: current.pkg.revision, receiptId: partialReceipt.receiptId!,
+      occurredAt: receipt.occurredAt, reason: "Conferência de anulação após encerramento", confirmedRegistrationError: true,
+    })).rejects.toMatchObject({ code: "PACKAGE_FINANCIAL_CLOSED" });
+    await x.logistics.execute(x.packageId, "reopen-for-refund", {
+      operation: "reopen_financial", expectedRevision: current.pkg.revision, reason: "Conferência de devolução", confirmed: true,
+    });
     expect(await hubbuyBalanceServices(f.db, "alice").getAccountBalance(x.accountId)).toMatchObject({ ledgerBalanceCnyMinor: 1000, reconciled: true });
     const refundState=await x.freight.get(x.packageId);
     const refundService=freightRefundServices(f.db,"alice","workspace");

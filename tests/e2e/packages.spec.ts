@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { login } from "./helpers";
 
-test("personal warehouse arrival, explicit package assembly, and manual freight cost", async ({ page }) => {
+test("personal warehouse arrival, explicit package assembly, and manual freight cost", async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   await login(page);
   const workspaceSelector = page.locator(".sidebar").getByRole("button", { name: /Espaço atual:/ });
@@ -137,7 +137,8 @@ test("personal warehouse arrival, explicit package assembly, and manual freight 
     await success.getByRole("link", { name: "Abrir pacote", exact: true }).click();
     await warehouseStarted;
     await expect(page.getByRole("heading", { name: packageName, exact: true })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Resumo de custos", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Custo parcial", exact: true })).toBeVisible();
+    await page.getByRole("tab", { name: "Produtos" }).click();
     await productsTrigger.click();
     await expect(products.getByText("Carregando dados do armazém…")).toBeVisible();
   } finally {
@@ -151,12 +152,46 @@ test("personal warehouse arrival, explicit package assembly, and manual freight 
   await expect(page.locator(".mobile-island a")).toHaveCount(5);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.getByRole("button", { name: "Informar orçamento do frete", exact: true }).first().click();
+  await page.getByRole("tab", { name: "Visão geral" }).click();
+  await page.getByRole("button", { name: /Frete internacional.*Orçamento ainda não informado/ }).click();
   const freight = page.getByRole("dialog");
   await freight.getByLabel("Situação").selectOption("known");
   await freight.getByLabel("Valor conhecido em reais").fill("25,00");
   await freight.getByLabel("Motivo do registro").fill("Frete informado manualmente no espaço pessoal.");
   await freight.getByRole("button", { name: "Confirmar", exact: true }).click();
-  await expect(page.locator(".orders-package-cost-rows")).toContainText("25,00");
-  await expect(page.getByText("R$ 25,00", { exact: true })).toBeVisible();
+  await expect(page.locator("#package-distribution-components")).toContainText("25,00");
+  for (const [width, height] of [[1440, 900], [1280, 900], [390, 844], [360, 800]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(page.getByRole("heading", { name: "Custo parcial" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const logistics = page.getByRole("heading", { name: "Logística", exact: true });
+    const funding = page.getByRole("heading", { name: "Financiamento do frete" });
+    await expect(funding).toBeVisible();
+    if (width > 700) {
+      const cards = await Promise.all([logistics.locator("..").boundingBox(), funding.locator("..").boundingBox()]);
+      expect(Math.abs(cards[0]!.y - cards[1]!.y)).toBeLessThanOrEqual(1);
+      expect(Math.abs(cards[0]!.height - cards[1]!.height)).toBeLessThanOrEqual(1);
+    } else {
+      const distribution = page.getByRole("button", { name: "Ver composição" });
+      await distribution.click();
+      await expect(page.locator("#package-distribution-components li")).toHaveCount(6);
+      await page.getByRole("button", { name: "Ocultar composição" }).click();
+    }
+    await expect(page.getByRole("button", { name: /Encerramento financeiro/ })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`overview-${width}x${height}.png`), fullPage: true, animations: "disabled" });
+  }
+  await page.getByRole("button", { name: /Frete internacional.*Taxa ainda não informada/ }).click();
+  await freight.getByLabel("Situação").selectOption("no_charge");
+  await freight.getByLabel("Motivo do registro").fill("Isenção de frete conferida no teste.");
+  await freight.getByRole("button", { name: "Confirmar", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Pendências financeiras" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Frete sem cobrança.*Ver registro/ })).toBeVisible();
+  await page.getByRole("button", { name: /Receita Federal.*Informar valor/ }).click();
+  await freight.getByLabel("Situação").selectOption("no_charge");
+  await freight.getByLabel("Motivo do registro").fill("Isenção de Receita conferida no teste.");
+  await freight.getByRole("button", { name: "Confirmar", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Pagamentos e repasses" })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("frete-sem-cobranca-360x800.png"), fullPage: true, animations: "disabled" });
+  await page.getByRole("button", { name: /Frete sem cobrança.*Ver registro/ }).click();
+  await expect(page.getByRole("dialog", { name: "Histórico e recibos" })).toBeVisible();
 });
