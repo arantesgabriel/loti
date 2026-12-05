@@ -10,15 +10,22 @@ import {logisticsPackageServices} from "@/lib/domain/logistics-package-services"
 import {hubbuyBalanceServices} from "@/lib/domain/hubbuy-balance-services";
 import {readWorkflowFinancialSummary,addWorkflowMoney} from "@/lib/domain/logistics-financials";
 import {listLogisticsPackages} from "@/lib/domain/logistics-package-list";
+import {packageCostComposition} from "@/lib/domain/logistics-package-cost-composition";
+import { readPackageReconciliation } from "@/lib/domain/logistics-package-reconciliation";
 import {verifyDatabase} from "../../scripts/database-verification";
 import {randomUUID} from "node:crypto";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
 
-async function legacy(stage:"preparing"|"sent"|"received"="preparing",url=":memory:"){
+async function legacy(stage:"preparing"|"sent"|"received"="preparing",url=":memory:", weighted = false){
   const f=await fixture(url,"legacy",{localConcurrency:1});
   const purchase=await f.alice.savePurchase({name:"Legado financeiro QA"});
-  await f.alice.saveManualItem({name:"Item compartilhado QA",url:"https://shop.test/qa",quantity:2,unitPriceCents:101,sharingMode:"equal",participants:[{personId:"alice"},{personId:"bob"}]});
+  await f.alice.saveManualItem({
+    name:"Item compartilhado QA",url:"https://shop.test/qa",quantity:2,unitPriceCents:101,
+    ...(weighted
+      ? { sharingMode: "percentage", participants: [{ personId: "alice", percentageBps: 7500 }, { personId: "bob", percentageBps: 2500 }] }
+      : { sharingMode: "equal", participants: [{ personId: "alice" }, { personId: "bob" }] }),
+  });
   await f.alice.finalizePurchase(purchase.id,true);
   const costs=packageCostServices(f.db,"alice"),t=await costs.startTracking(purchase.id);let d=await costs.getTracking(t.id);
   d=await costs.saveItemCosts(t.id,{expectedRevision:d.tracking.revision,itemId:d.items[0].id,effectivePriceState:"known",effectivePriceUnitCents:101,chinaFreightState:"no_charge",chinaFreightUnitCents:null});
@@ -36,6 +43,46 @@ async function legacy(stage:"preparing"|"sent"|"received"="preparing",url=":memo
   pkg=await packages.get(pkg.pkg.id);
   return {...f,warehouse,packages,pkg,accountId};
 }
+
+it("reconciles captured legacy item and people shares without inventing unit shares or counting the replaced charge twice", async () => {
+  const f = await legacy("preparing", ":memory:", true);
+  const id = f.pkg.pkg.id;
+  const read = () => readPackageReconciliation(f.db, "alice", "workspace", id);
+  try {
+    const old = await read();
+    const legacyCharge = old.components.find(row => row.key === "freight")!;
+    expect(legacyCharge).toMatchObject({
+      cents: 101, valueState: "known", paymentState: "pending",
+      reconciliation: { itemCents: 101, unitCents: 0, personCents: 101, unitsComplete: false },
+    });
+    expect(old.allocations.filter(row => row.source === "legacy_bridge").every(row => row.unitIndex === null)).toBe(true);
+    expect(old.items[0]).toMatchObject({ sourceQuantity: 2, reservedQuantity: 2 });
+    expect(old.people.reduce((sum, row) => sum + row.knownCents, 0)).toBe(old.knownCents);
+    await expect(readPackageReconciliation(f.db, "outsider", "workspace", id)).rejects.toMatchObject({ status: 403 });
+
+    for (const [charge, valueState, amountCents, feeBps] of [["freight", "known", 5, 0], ["customs", "no_charge", null, null]] as const) {
+      const detail = await f.packages.get(id);
+      await f.packages.execute(id, `new-${charge}`, {
+        operation: "record_charge", charge, valueState, amountCents, feeBps, paymentMethod: null,
+        expectedRevision: detail.pkg.revision, reason: "Conferência sintética após migração",
+      });
+    }
+    const both = await read();
+    const pkg = await f.packages.get(id);
+    await f.warehouse.execute("workspace", "partial-package-v22", {
+      operation: "release", packageId: id, expectedRevision: pkg.pkg.revision,
+      reservationIds: [pkg.reservations.find(row => row.unitIndex === 1)!.id], reason: "Retirada antes do envio",
+    });
+    const partial = await read();
+    expect(partial.items[0]).toMatchObject({ sourceQuantity: 2, reservedQuantity: 1, participants: [{ weight: 7500 }, { weight: 2500 }] });
+    expect(partial).toMatchObject({ complete: true, knownCents: 107 });
+    expect(partial.items[0].units[0].knownCents).toBe(107);
+    expect(partial.people.reduce((sum, row) => sum + row.knownCents, 0)).toBe(107);
+    expect(partial.allocations.filter(row => row.component === "product"))
+      .toEqual(both.allocations.filter(row => row.component === "product" && row.unitIndex === 0));
+    expect(partial.allocations.some(row => row.source === "legacy_bridge")).toBe(false);
+  } finally { f.client.close(); }
+});
 
 it("never reactivates legacy money or payment after known -> pending, including read-only operational verification",async()=>{
   const f=await legacy();try{
@@ -57,6 +104,89 @@ it("never reactivates legacy money or payment after known -> pending, including 
     await expect(verifyDatabase(f.client)).rejects.toThrow("Missing logistics trigger");
   }finally{f.client.close();}
 });
+
+it("keeps freight principal, missing fee and explicit customs exemption distinct in detail and list", async () => {
+  const f = await legacy();
+  try {
+    const id = f.pkg.pkg.id;
+    const record = async (charge: "freight" | "customs", valueState: "known" | "no_charge", amountCents: number | null) => {
+      const current = await f.packages.get(id);
+      await f.packages.execute(id, `${charge}-${valueState}`, {
+        operation: "record_charge", charge, valueState, amountCents, paymentMethod: null, feeBps: null,
+        expectedRevision: current.pkg.revision, reason: "Conferência sintética de valores do pacote",
+      });
+    };
+    await record("freight", "known", 7500);
+    const missing = packageCostComposition(await f.packages.get(id));
+    expect(missing.components.slice(3).map(row => row.cents)).toEqual([7500, null, null]);
+    await record("customs", "no_charge", null);
+    const detail = await f.packages.get(id);
+    const exempt = packageCostComposition(detail);
+    expect(exempt.components.slice(3).map(row => row.cents)).toEqual([7500, null, 0]);
+    expect(exempt).toMatchObject({ complete: false, knownCents: missing.knownCents });
+    expect(detail.pkg.customsPaidAt).toBeNull();
+    expect((await listLogisticsPackages(f.db, "alice", {})).rows[0].costSummary)
+      .toEqual({ complete: false, knownCents: missing.knownCents, hasKnownCost: true });
+    await record("freight", "no_charge", null);
+    const freeFreight = await f.packages.get(id);
+    expect(packageCostComposition(freeFreight).components.slice(3).map(row => row.cents)).toEqual([0, 0, 0]);
+    await f.packages.execute(id, "close-free-freight-content", {
+      operation: "close_content", expectedRevision: freeFreight.pkg.revision,
+      confirmed: true, reason: "Conferência sintética das unidades",
+    });
+    await expect(f.packages.execute(id, "dispatch-without-payment", {
+      operation: "dispatch", expectedRevision: (await f.packages.get(id)).pkg.revision,
+      confirmed: true, reason: "Teste sintético de pré-condição do despacho",
+    })).rejects.toMatchObject({ status: 409 });
+  } finally { f.client.close(); }
+});
+
+const chargeStates = ["pending", "quoted", "paid", "no_charge"] as const;
+const packageScenarios = chargeStates.flatMap((freight, freightIndex) =>
+  chargeStates.map((customs, customsIndex) => ({ id: `F${freightIndex + 1}R${customsIndex + 1}`, freight, customs })),
+);
+
+it.each(packageScenarios)("$id reads the allowed manual freight and customs combination", async ({ freight, customs }) => {
+  const f = await legacy();
+  try {
+    const id = f.pkg.pkg.id;
+    const setCharge = async (charge: "freight" | "customs", state: typeof chargeStates[number], cents: number) => {
+      const current = await f.packages.get(id);
+      const command = state === "paid" ? {
+        operation: "pay_charge", charge, amountCents: cents, paymentMethod: "pix",
+        feeBps: charge === "freight" ? 100 : 0, confirmed: true,
+      } : {
+        operation: "record_charge", charge, valueState: state === "quoted" ? "known" : state,
+        amountCents: state === "quoted" ? cents : null,
+        paymentMethod: state === "quoted" ? "pix" : null,
+        feeBps: state === "quoted" && charge === "freight" ? 100 : null,
+      };
+      await f.packages.execute(id, `scenario-${charge}`, {
+        ...command, expectedRevision: current.pkg.revision, reason: "Conferência sintética de cenários V2.2",
+      });
+    };
+    await setCharge("freight", freight, 7500);
+    await setCharge("customs", customs, 4500);
+    const detail = await f.packages.get(id);
+    const composition = packageCostComposition(detail);
+    const list = (await listLogisticsPackages(f.db, "alice", {})).rows.find(row => row.pkg.id === id)!;
+    const expected = (state: typeof chargeStates[number], amount: number) =>
+      state === "pending" ? null : state === "no_charge" ? 0 : amount;
+    expect(composition.components.slice(3).map(row => row.cents))
+      .toEqual([expected(freight, 7500), expected(freight, 75), expected(customs, 4500)]);
+    expect(list.costSummary).toMatchObject({
+      complete: freight !== "pending" && customs !== "pending",
+      knownCents: composition.knownCents,
+    });
+    expect(!!detail.pkg.freightPaidAt).toBe(freight === "paid");
+    expect(!!detail.pkg.customsPaidAt).toBe(customs === "paid");
+    const actions = list.pendingActions.map(action => action.key);
+    expect(actions.includes("freight:value")).toBe(freight === "pending");
+    expect(actions.includes("freight:payment")).toBe(freight === "quoted");
+    expect(actions.includes("customs:value")).toBe(customs === "pending");
+    expect(actions.includes("customs:payment")).toBe(customs === "quoted");
+  } finally { f.client.close(); }
+}, 30000);
 
 it.each(["sent","received"] as const)("confirms %s legacy content with unknown dates without inventing dispatch or payment",async stage=>{
   const f=await legacy(stage);try{

@@ -7,13 +7,21 @@ test("mobile package list applies bottom-sheet filters and sorting without losin
   await page.goto("/packages");
 
   await expect(page.getByRole("heading", { name: "Pacotes", exact: true })).toBeVisible();
-  await expect(page.locator(".orders-package-counts > button:visible")).toHaveCount(3);
-  await expect(page.getByText(/Mostrando \d+ de \d+ pacotes/)).toBeVisible();
+  await expect(page.locator(".orders-package-counts > button:visible")).toHaveCount(0);
 
-  await page.locator(".orders-package-mobile-filter").click();
+  const filtersTrigger = page.getByRole("button", { name: /^Filtros/ });
+  await filtersTrigger.click();
   const filters = page.getByRole("dialog", { name: "Filtros" });
   await expect(filters).toBeVisible();
   await expect(filters.getByRole("radio", { name: /Todos os pacotes/ })).toBeChecked();
+  await filters.getByRole("radio", { name: /Recebidos/ }).check();
+  await filters.getByRole("button", { name: "Aplicar filtros", exact: true }).click();
+  await expect(page).toHaveURL(/filter=received/);
+  const resetReceived = page.getByRole("button", { name: "Ver todos os pacotes" });
+  await expect(page.getByRole("heading", { name: "Nenhum pacote recebido" })).toBeVisible();
+  await resetReceived.click();
+  await expect(page).not.toHaveURL(/filter=received/);
+  await filtersTrigger.click();
   const sentOption = filters.getByRole("radio", { name: /A caminho/ });
   const sentCount = await sentOption.count();
   if (sentCount) await expect(sentOption).toBeVisible();
@@ -22,18 +30,19 @@ test("mobile package list applies bottom-sheet filters and sorting without losin
   await expect(page).toHaveURL(/pendingOnly=true/);
   await expect(page.locator(".orders-package-counts > button").nth(1)).toHaveAttribute("aria-pressed", "true");
 
-  await page.locator(".orders-package-mobile-sort").click();
+  const sortTrigger = page.getByRole("button", { name: /^Ordenar pacotes/ });
+  await sortTrigger.click();
   const sorting = page.getByRole("dialog", { name: "Ordenar pacotes" });
   await expect(sorting).toBeVisible();
   await expect(sorting.getByRole("radio", { name: "Mais recentes", exact: true })).toBeChecked();
   await sorting.getByRole("radio", { name: "Mais antigos", exact: true }).click();
   await expect(page).toHaveURL(/sort=oldest/);
-  await expect(page.locator(".orders-package-mobile-sort")).toContainText("Mais antigos");
+  await expect(sortTrigger).toHaveAccessibleName(/Mais antigos/);
 
   const search = page.getByRole("searchbox", { name: "Buscar pacote" });
   await search.fill("pacote sem resultado de QA");
   await expect(page.getByRole("heading", { name: "Nenhum pacote encontrado" })).toBeVisible();
-  await page.locator(".orders-package-mobile-filter").click();
+  await filtersTrigger.click();
   const reset = page.getByRole("dialog", { name: "Filtros" });
   await reset.getByRole("button", { name: "Limpar", exact: true }).click();
   await expect(reset.getByRole("radio", { name: /Todos os pacotes/ })).toBeChecked();

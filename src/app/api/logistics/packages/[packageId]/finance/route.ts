@@ -6,6 +6,7 @@ import { authorization } from "@/lib/domain/authorization";
 import { packageFreightServices } from "@/lib/domain/package-freight-services";
 import { packageSettlementServices } from "@/lib/domain/package-settlement-services";
 import { freightRefundServices } from "@/lib/domain/freight-refunds";
+import { readPackageReconciliation } from "@/lib/domain/logistics-package-reconciliation";
 import { packageCostFailure, packageCostPrivateHeaders, requirePackageCostOrigin } from "@/lib/domain/package-cost-http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,6 +16,9 @@ export async function GET(request: Request, { params }: Context) {
     const user = await requireUser(), { packageId } = await params;
     const query=new URL(request.url).searchParams;
     const workspaceId = z.string().min(1).parse(query.get("workspaceId"));
+    if (query.get("view") === "reconciliation") {
+      return NextResponse.json({ data: await readPackageReconciliation(db, user.id, workspaceId, packageId) }, { headers: packageCostPrivateHeaders });
+    }
     const access = await authorization(db, user.id).requireActiveWorkspaceContext(workspaceId);
     if(query.get("view")==="allocations")return NextResponse.json({data:await packageFreightServices(db,user.id,workspaceId).allocations(packageId,z.string().min(1).parse(query.get("paymentId")),z.coerce.number().int().nonnegative().parse(query.get("offset")??0))},{headers:packageCostPrivateHeaders});
     const freight = await packageFreightServices(db, user.id, workspaceId).get(packageId);

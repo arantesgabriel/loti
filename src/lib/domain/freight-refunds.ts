@@ -14,7 +14,7 @@ export async function netFreightSources(db:Pick<AppDatabase,"select">,paymentId:
   const reversals=refunds.length?await db.select().from(r.freightRefundReversals).where(inArray(r.freightRefundReversals.refundId,refunds.map(row=>row.id))):[];
   const active=refunds.filter(row=>!reversals.some(reverse=>reverse.refundId===row.id));
   const refunded=active.length?await db.select().from(r.freightRefundSources).where(inArray(r.freightRefundSources.refundId,active.map(row=>row.id))):[];
-  return {refunds,reversals,active,sources:sources.map(source=>({...source,nativeMinor:source.nativeMinor-refunded.filter(row=>row.sourceId===source.id).reduce((sum,row)=>sum+row.nativeMinor,0),principalBrlCents:source.principalBrlCents-refunded.filter(row=>row.sourceId===source.id).reduce((sum,row)=>sum+row.historicalBrlCents,0)}))};
+  return {refunds,reversals,active,originalSources:sources,sources:sources.map(source=>({...source,nativeMinor:source.nativeMinor-refunded.filter(row=>row.sourceId===source.id).reduce((sum,row)=>sum+row.nativeMinor,0),principalBrlCents:source.principalBrlCents-refunded.filter(row=>row.sourceId===source.id).reduce((sum,row)=>sum+row.historicalBrlCents,0)}))};
 }
 const refundCommand=z.object({...financialCommandBase,expectedAccountRevision:z.number().int().nonnegative(),nativeMinor:freightMinor.min(1),destination:z.enum(["wallet","external"]),actualBrlCents:freightMinor.nullable(),externalReference:z.string().trim().min(1).max(200),confirmedReceived:z.literal(true)}).strict();
 const reverseCommand=z.object({...financialCommandBase,expectedAccountRevision:z.number().int().nonnegative(),refundId:z.string().min(1),confirmedRegistrationError:z.literal(true)}).strict();

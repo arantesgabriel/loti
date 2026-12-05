@@ -13,6 +13,7 @@ import { splitByWeights } from "./package-cost-calculations";
 import { unitMinorCapacity,unitPersonMatrix } from "./warehouse-calculations";
 import {projectLegacyPackageCharge,packageChargeOwnership} from "./logistics-financials";
 import {countActivePackageUnitsByPackage} from "./logistics-package-reservations";
+import { packagesWithOutstandingFreight } from "./package-settlement-services";
 
 const minor = z.number().int().min(0).max(1_000_000_000_000);
 const base = { expectedRevision:z.number().int().nonnegative(), reason:z.string().trim().min(3).max(1000) };
@@ -32,12 +33,16 @@ export const logisticsPackageCommandSchema = z.discriminatedUnion("operation",[
 
 export function logisticsPackageServices(db:AppDatabase,userId:string) {
   async function get(packageId:string) {
-    return readDatabaseSnapshot(db,snapshot=>getSnapshot(snapshot,packageId));
+    return readDatabaseSnapshot(db,async snapshot => {
+      const detail = await getSnapshot(snapshot, packageId);
+      const outstanding = await packagesWithOutstandingFreight(snapshot, [packageId]);
+      return { ...detail, hasOutstandingFreight: outstanding.has(packageId) };
+    });
   }
-  async function getFromSnapshot(snapshot:Pick<AppDatabase,"select">,packageId:string) {
-    return getSnapshot(snapshot,packageId);
+  async function getFromSnapshot(snapshot:Pick<AppDatabase,"select">,packageId:string,options?: { preferCapturedManifest: boolean }) {
+    return getSnapshot(snapshot,packageId,options?.preferCapturedManifest);
   }
-  async function getSnapshot(db:Pick<AppDatabase,"select">,packageId:string) {
+  async function getSnapshot(db:Pick<AppDatabase,"select">,packageId:string,preferCaptured = false) {
     const pkg = await db.select().from(s.logisticsPackages).where(eq(s.logisticsPackages.id,packageId)).get();
     if (!pkg) throw new DomainError("Pacote não encontrado.",404);
     await authorization(db,userId).requireActiveWorkspaceContext(pkg.workspaceId);
@@ -47,7 +52,7 @@ export function logisticsPackageServices(db:AppDatabase,userId:string) {
     try {
       const latest=[...current.manifests].sort((a,b)=>b.revision-a.revision)[0];
       const detailedFunding=await db.select().from(freightHeads).where(eq(freightHeads.packageId,packageId)).get();
-      valuation=pkg.contentClosedAt && latest && !detailedFunding ? manifestSchema.parse(latest.snapshot) : await manifest(db,pkg,current.reservations,false,financials);
+      valuation=pkg.contentClosedAt && latest && (preferCaptured || !detailedFunding) ? manifestSchema.parse(latest.snapshot) : await manifest(db,pkg,current.reservations,false,financials);
       listValuation=valuation;
     }catch(error){
       if(error instanceof DomainError){
@@ -55,7 +60,46 @@ export function logisticsPackageServices(db:AppDatabase,userId:string) {
         try{listValuation=await manifest(db,pkg,current.reservations,true,financials);}catch(previewError){if(!(previewError instanceof DomainError))throw previewError;}
       }else throw error;
     }
-    return {...current,valuation,listValuation,valuationError};
+    const inheritedPreview = listValuation ? null : await previewInheritedCosts(db, current.reservations, financials);
+    return {...current,valuation,listValuation,valuationError,inheritedPreview};
+  }
+  async function previewInheritedCosts(
+    tx: Pick<AppDatabase, "select">,
+    reservations: typeof s.logisticsReservations.$inferSelect[],
+    financials: Map<string, Awaited<ReturnType<typeof readCostTracking>>>,
+  ) {
+    const ids = [...new Set(reservations.map(row => row.costItemId))];
+    if (!ids.length) return null;
+    const costs = await tx.select().from(s.purchaseItemCosts).where(inArray(s.purchaseItemCosts.id, ids));
+    const items = [];
+    for (const cost of costs) {
+      let source = financials.get(cost.trackingId);
+      if (!source) {
+        source = await readCostTracking(tx, userId, cost.trackingId, "order");
+        financials.set(cost.trackingId, source);
+      }
+      const line = source.calculation.items.find(item => item.id === cost.id);
+      if (!line) continue;
+      const item = source.items.find(row => row.id === cost.id)
+        ?? source.productOrders.flatMap(order => order.items).find(row => row.cost.id === cost.id);
+      const participants = item?.participants.map(({ personId, allocationOrder, weight }) => ({ personId, allocationOrder, weight })) ?? [];
+      const selected = reservations.filter(row => row.costItemId === cost.id && row.unitIndex < line.quantity);
+      items.push({ costItemId: cost.id, quantity: line.quantity, participants, components: line.components.flatMap(component => {
+        const cents = component.amountCents;
+        if (cents === null) return [];
+        const shares = splitByWeights(cents, participants);
+        const matrix = shares && unitPersonMatrix(
+          Array.from({ length: line.quantity }, (_, index) => unitMinorCapacity(cents, line.quantity, index)),
+          participants.map((person, index) => ({ personId: person.personId, amountCents: shares[index] })),
+        );
+        return [{ name: component.name, units: selected.map(row => ({
+          unitIndex: row.unitIndex,
+          amountCents: unitMinorCapacity(cents, line.quantity, row.unitIndex),
+          people: matrix?.[row.unitIndex] ?? null,
+        })) }];
+      }) });
+    }
+    return { items };
   }
   async function detail(tx:Pick<AppDatabase,"select">,pkg:typeof s.logisticsPackages.$inferSelect) {
     const reservations = await tx.select().from(s.logisticsReservations).where(and(eq(s.logisticsReservations.packageId,pkg.id),isNull(s.logisticsReservations.releasedAt))).all();
@@ -156,6 +200,9 @@ export function logisticsPackageServices(db:AppDatabase,userId:string) {
         if (!pkg.contentClosedAt || !freightPaid) throw new DomainError("Peso disponível após conteúdo fechado e frete pago.",409);
         patch.weightGrams=command.weightGrams;
       } else if (command.operation === "close_financial") {
+        if ((await packagesWithOutstandingFreight(tx, [packageId])).has(packageId)) {
+          throw new DomainError("Quite os repasses do frete antes de encerrar.", 409, "FREIGHT_REPAYMENTS_OUTSTANDING");
+        }
         if (!pkg.contentClosedAt || !freightPaid || !(customsPaid || pkg.customsState==="no_charge" || !current.ownership.customs && legacyCustoms?.valueState==="no_charge")) throw new DomainError("Resolva conteúdo, frete e Receita antes de encerrar.",409);
         patch.financialClosedAt=now;
       } else if(command.operation==="reopen_financial"){
