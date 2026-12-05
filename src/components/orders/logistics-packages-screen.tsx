@@ -218,7 +218,7 @@ export function LogisticsPackagesScreen({ initialQuery }: { initialQuery: Packag
             const logisticsClass = row.pkg.stage === "received" ? "received" : "preparing";
             const secondary = row.pkg.weightGrams
               ? `${row.unitCount} unidades · ${new Intl.NumberFormat("pt-BR").format(row.pkg.weightGrams)} g`
-              : row.productCount ? `${row.unitCount} unidades · ${row.productCount} ${row.productCount === 1 ? "produto" : "produtos"}` : `${row.unitCount} unidades`;
+              : row.productCount ? `${row.productCount} ${row.productCount === 1 ? "produto" : "produtos"} · ${row.unitCount} unidades` : `${row.unitCount} unidades`;
             const financialActions = row.pendingActions.filter(action => action.kind !== "logistics" && action.key !== "close-financial");
             const nextAction = financialActions[0];
             const hasCustomsAndRepayments = financialActions.some(action => action.key.startsWith("customs:"))
@@ -239,8 +239,9 @@ export function LogisticsPackagesScreen({ initialQuery }: { initialQuery: Packag
                   <span className={`orders-package-stage ${logisticsClass}`}>{logisticsLabel}</span>
                 </div>
                 <div className="orders-package-list-cost">
-                  <span>{row.costSummary.complete ? "Custo total" : "Custo parcial"}</span>
+                  <span className="orders-package-mobile-column">Custo</span>
                   <strong>{row.costSummary.hasKnownCost ? formatMoney(row.costSummary.knownCents) : "Não informado"}</strong>
+                  {row.costSummary.hasKnownCost && <span>{row.costSummary.complete ? "Completo" : "Custo parcial"}</span>}
                 </div>
                 <div className="orders-package-finance" data-pending={!!nextAction} title={financialActions.map(action => action.label).join(" · ") || undefined}>
                   {nextAction && <CircleAlert size={15} aria-hidden="true" />}

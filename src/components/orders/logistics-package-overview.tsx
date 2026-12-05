@@ -7,7 +7,7 @@ import type { packageCostComposition } from "@/lib/domain/logistics-package-cost
 import "./logistics-package-overview.css";
 
 type Composition = ReturnType<typeof packageCostComposition>;
-const colors = ["#a88773", "#a57ca5", "#d0a65c", "#f46a13", "#7a5d56", "#718a7c"];
+const colors = ["var(--package-cost-warehouse)", "#a57ca5", "#d0a65c", "var(--package-cost-international)", "#7a5d56", "var(--package-cost-customs)"];
 const percentage = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
 
 export type PackageOverviewPending = {

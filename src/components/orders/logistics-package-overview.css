@@ -1,3 +1,9 @@
+.package-detail-workspace {
+  --package-cost-warehouse: #a88773;
+  --package-cost-international: var(--primary);
+  --package-cost-customs: #718a7c;
+}
+
 .package-v22-breadcrumb {
   display: flex;
   gap: 8px;
@@ -11,6 +17,7 @@
 .package-detail-workspace .orders-package-detail-header:has(.package-v22-menu) { margin-top: 0; color: var(--foreground); }
 .package-v22-menu.button { flex: none; width: 44px; height: 44px; padding: 0; }
 .package-v22-content-label {
+  display: inline-block;
   background: var(--surface-muted);
   padding: 3px 8px;
   border-radius: 999px;

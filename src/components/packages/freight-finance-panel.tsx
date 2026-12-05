@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import Link from "next/link";
 import Image from "next/image";
 import * as Menu from "@radix-ui/react-dropdown-menu";
-import { ArrowLeftRight, ChevronRight, Ellipsis, Wallet } from "lucide-react";
+import { ArrowRight, ArrowLeftRight, ChevronRight, Ellipsis, Wallet } from "lucide-react";
 import { Avatar } from "@/components/shared";
 import { favoriteAvatarTone } from "@/components/favorites/favorite-people";
 import { LoadingStatus, PendingLabel, Skeleton } from "@/components/ui/loading";
@@ -92,14 +92,36 @@ function ReceiptForm({value,claim,original,reverse,statement=false,url,onClose,o
   const person=(id:string)=>data.members.find(row=>row.id===id)?.name??"Participante";
   const single = eligible.length === 1 ? eligible[0] : undefined;
   const observed = draftMinor(amount, "BRL");
+  const allocations = eligible.map(row => single ? Math.min(row.outstandingMinor, observed ?? 0) : draftMinor(allocated[row.id] ?? "", "BRL"));
+  const allocatedTotal = allocations.reduce<number>((sum, value) => sum + (value ?? 0), 0);
+  const projectedBalance = observed !== null && observed > 0 && allocatedTotal === observed
+    && allocations.every((value, index) => value !== null && value <= eligible[index].outstandingMinor)
+    ? available - allocatedTotal : null;
   const direction = `${person(debtor)} pagou a ${person(creditor)}`;
   const makeCommand=()=>{
     const common={expectedRevision:value.freight.pkg.revision,occurredAt:new Date(date).toISOString(),reason};
     if(reverse)return {...common,receiptId:original!.id,confirmedRegistrationError:true};
     return {...common,versionId:latest.id,debtorId:debtor,creditorId:creditor,amountBrlCents:moneyValue(amount,"BRL"),allocations:Object.entries(single?{[single.id]:inputMoney(Math.min(single.outstandingMinor,moneyValue(amount,"BRL")))}:allocated).flatMap(([claimId,amount])=>moneyValue(amount,"BRL")>0?[{claimId,amountBrlCents:moneyValue(amount,"BRL")}]:[]),confirmedExcess:excess,returnsReceiptId:original?.id??null,externalReference:reference.trim()||null};
   };
-  return <FinancialReviewSurface confirmLabel={reverse?"Anular registro":statement?"Confirmar registro":"Confirmar PIX"} title={reverse?"Anular registro de transferência":statement?"Registrar repasse":original?"Registrar devolução real de excesso":`Registrar PIX · ${direction}`} description={reverse?"A anulação reabre a capacidade e não afirma devolução bancária.":statement?"Esta ação registra uma transferência já realizada.":"Registre um fato já ocorrido. O Loti não executa PIX nem altera o saldo HubBuy por esta transferência."} url={url} previewOperation={reverse?"receipt.reversal.preview":"receipt.preview"} confirmOperation={reverse?"receipt.reverse":"receipt.record"} identity={value.freight.pkg.id+(original?.id??claim?.id??"")} makeCommand={makeCommand} revisionKey={`${value.freight.pkg.revision}:${latest.id}`} onClose={onClose} onRefresh={onRefresh} onConfirmed={claim && !reverse ? onRecorded : undefined}>
-    {!reverse&&<><p><strong>{person(debtor)}</strong> pagou a <strong>{person(creditor)}</strong></p><MoneyField label="BRL efetivamente transferidos" value={amount} onChange={next=>{setAmount(next);setExcess(false);}}/>{!original&&<section><p>Em aberto: <strong>{formatBrlMinor(available)}</strong></p><Button type="button" variant="outline" onClick={()=>{setAmount(inputMoney(available));setExcess(false);if(!single)setAllocated(remainingByClaim());}}>Usar valor em aberto</Button>{single&&observed!==null&&<p>Restante após o PIX: <strong>{formatBrlMinor(Math.max(0,available-observed))}</strong></p>}{!single&&eligible.map(row=><MoneyField key={row.id} label={`${row.component==="fee"?"Taxa":"Obrigação"} · aberto ${formatBrlMinor(row.outstandingMinor)}`} value={allocated[row.id]??"0,00"} onChange={value=>setAllocated(current=>({...current,[row.id]:value}))}/>)}{(!single||(observed??0)>available)&&<label className="financial-check"><input type="checkbox" checked={excess} onChange={event=>setExcess(event.target.checked)}/>Houve excesso real. Registrar o valor não alocado como crédito de quem pagou, a devolver.</label>}</section>}<label>Referência da transferência<input value={reference} maxLength={200} onChange={event=>setReference(event.target.value)}/></label></>}
+  const allocationFields = <>
+    <MoneyField label="BRL efetivamente transferidos" value={amount} onChange={next=>{setAmount(next);setExcess(false);}}/>{!original&&<section><p>Em aberto: <strong>{formatBrlMinor(available)}</strong></p><Button type="button" variant="outline" onClick={()=>{setAmount(inputMoney(available));setExcess(false);if(!single)setAllocated(remainingByClaim());}}>Usar valor em aberto</Button>{single&&observed!==null&&<p>Restante após o PIX: <strong>{formatBrlMinor(Math.max(0,available-observed))}</strong></p>}{!single&&eligible.map(row=><MoneyField key={row.id} label={`${row.component==="fee"?"Taxa":"Obrigação"} · aberto ${formatBrlMinor(row.outstandingMinor)}`} value={allocated[row.id]??"0,00"} onChange={value=>setAllocated(current=>({...current,[row.id]:value}))}/>)}{(!single||(observed??0)>available)&&<label className="financial-check"><input type="checkbox" checked={excess} onChange={event=>setExcess(event.target.checked)}/>Houve excesso real. Registrar o valor não alocado como crédito de quem pagou, a devolver.</label>}</section>}
+  </>;
+  return <FinancialReviewSurface compact={statement && !reverse} confirmLabel={reverse?"Anular registro":statement?"Confirmar registro":"Confirmar PIX"} title={reverse?"Anular registro de transferência":statement?"Registrar repasse":original?"Registrar devolução real de excesso":`Registrar PIX · ${direction}`} description={reverse?"A anulação reabre a capacidade e não afirma devolução bancária.":statement?"Esta ação registra uma transferência já realizada. O Loti não envia dinheiro.":"Registre um fato já ocorrido. O Loti não executa PIX nem altera o saldo HubBuy por esta transferência."} url={url} previewOperation={reverse?"receipt.reversal.preview":"receipt.preview"} confirmOperation={reverse?"receipt.reverse":"receipt.record"} identity={value.freight.pkg.id+(original?.id??claim?.id??"")} makeCommand={makeCommand} revisionKey={`${value.freight.pkg.revision}:${latest.id}`} onClose={onClose} onRefresh={onRefresh} onConfirmed={claim && !reverse ? onRecorded : undefined}>
+    {!reverse&&<>{statement ? <>
+      <div className="financial-receipt-amount"><small>Valor a registrar</small><strong>{observed === null ? "—" : formatBrlMinor(observed)}</strong><small>Acerto do frete</small></div>
+      <div className="financial-receipt-people">
+        <div><Avatar name={person(debtor)} /><strong>{person(debtor)}</strong><small>Pagador</small></div>
+        <ArrowRight size={18} aria-hidden="true" />
+        <div><Avatar name={person(creditor)} /><strong>{person(creditor)}</strong><small>Destinatário</small></div>
+      </div>
+    </> : <p><strong>{person(debtor)}</strong> pagou a <strong>{person(creditor)}</strong></p>}{statement && !original && <dl className="financial-receipt-parts">
+      {eligible.map(row => <div key={row.id}><dt>{row.component === "fee" ? "Taxa do frete" : row.component === "principal" ? "Frete internacional" : "Obrigação do acerto"}</dt><dd>{formatBrlMinor(row.outstandingMinor)}</dd></div>)}
+    </dl>}
+    {statement ? <details className="financial-receipt-adjustment" onInvalidCapture={event => { event.currentTarget.open = true; }}>
+      <summary>Ajustar valor e alocação</summary><div>{allocationFields}</div>
+    </details> : allocationFields}
+    {statement && projectedBalance !== null && <div className="financial-receipt-balance"><span>Saldo previsto após o registro</span><strong>{formatBrlMinor(projectedBalance)}</strong></div>}
+    <label>Referência da transferência<input value={reference} maxLength={200} onChange={event=>setReference(event.target.value)}/></label></>}
     <FinancialOccurrence date={date} setDate={setDate} reason={reason} setReason={setReason}/>
   </FinancialReviewSurface>;
 }
@@ -574,8 +596,8 @@ export function FreightFinancePanel({ packageId, revision, onRefresh, packageHis
       </div>
     </section>
 
-    <PackageConsultations onHistory={() => openConsultation("history")}
-      onCalculation={() => openConsultation("calculation")} />
+    {!renderOverview && <PackageConsultations onHistory={() => openConsultation("history")}
+      onCalculation={() => openConsultation("calculation")} />}
     </div>}
 
     <PackageSurface key="consultation" sheet={consultation !== "funding"} open={!!consultation} title={consultation ? historyTitle[consultation] : "Consulta"}
