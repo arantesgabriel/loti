@@ -776,7 +776,7 @@ export function LogisticsPackageDetail({
         showManagement={activeTab === "participants"} renderOverview={finance => <section id="package-panel-overview" role="tabpanel" aria-labelledby="package-tab-overview" hidden={activeTab !== "overview"}>{renderOverview(finance)}</section>}
         participants={<ReconciliationState data={reconciliation} error={reconciliationError} busy={reconciliationBusy}
           retry={() => refreshReconciliation(value => value + 1)}>
-          {value => <ReconciledParticipants data={value} personName={personName} selected={statementPersonId} onSelect={setStatementPersonId}
+          {value => <ReconciledParticipants data={value} personName={personName} viewerId={workspace.currentUser.id} selected={statementPersonId} onSelect={setStatementPersonId}
             onProduct={id => {
               setExpandedProductId(id);
               setActiveTab("products");
