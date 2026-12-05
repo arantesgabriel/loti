@@ -39,10 +39,10 @@ export function logisticsPackageServices(db:AppDatabase,userId:string) {
       return { ...detail, hasOutstandingFreight: outstanding.has(packageId) };
     });
   }
-  async function getFromSnapshot(snapshot:Pick<AppDatabase,"select">,packageId:string) {
-    return getSnapshot(snapshot,packageId);
+  async function getFromSnapshot(snapshot:Pick<AppDatabase,"select">,packageId:string,options?: { preferCapturedManifest: boolean }) {
+    return getSnapshot(snapshot,packageId,options?.preferCapturedManifest);
   }
-  async function getSnapshot(db:Pick<AppDatabase,"select">,packageId:string) {
+  async function getSnapshot(db:Pick<AppDatabase,"select">,packageId:string,preferCaptured = false) {
     const pkg = await db.select().from(s.logisticsPackages).where(eq(s.logisticsPackages.id,packageId)).get();
     if (!pkg) throw new DomainError("Pacote não encontrado.",404);
     await authorization(db,userId).requireActiveWorkspaceContext(pkg.workspaceId);
@@ -52,7 +52,7 @@ export function logisticsPackageServices(db:AppDatabase,userId:string) {
     try {
       const latest=[...current.manifests].sort((a,b)=>b.revision-a.revision)[0];
       const detailedFunding=await db.select().from(freightHeads).where(eq(freightHeads.packageId,packageId)).get();
-      valuation=pkg.contentClosedAt && latest && !detailedFunding ? manifestSchema.parse(latest.snapshot) : await manifest(db,pkg,current.reservations,false,financials);
+      valuation=pkg.contentClosedAt && latest && (preferCaptured || !detailedFunding) ? manifestSchema.parse(latest.snapshot) : await manifest(db,pkg,current.reservations,false,financials);
       listValuation=valuation;
     }catch(error){
       if(error instanceof DomainError){
@@ -80,12 +80,22 @@ export function logisticsPackageServices(db:AppDatabase,userId:string) {
       }
       const line = source.calculation.items.find(item => item.id === cost.id);
       if (!line) continue;
+      const item = source.items.find(row => row.id === cost.id)
+        ?? source.productOrders.flatMap(order => order.items).find(row => row.cost.id === cost.id);
+      const participants = item?.participants.map(({ personId, allocationOrder, weight }) => ({ personId, allocationOrder, weight })) ?? [];
       const selected = reservations.filter(row => row.costItemId === cost.id && row.unitIndex < line.quantity);
-      items.push({ components: line.components.flatMap(component => {
+      items.push({ costItemId: cost.id, quantity: line.quantity, participants, components: line.components.flatMap(component => {
         const cents = component.amountCents;
         if (cents === null) return [];
+        const shares = splitByWeights(cents, participants);
+        const matrix = shares && unitPersonMatrix(
+          Array.from({ length: line.quantity }, (_, index) => unitMinorCapacity(cents, line.quantity, index)),
+          participants.map((person, index) => ({ personId: person.personId, amountCents: shares[index] })),
+        );
         return [{ name: component.name, units: selected.map(row => ({
+          unitIndex: row.unitIndex,
           amountCents: unitMinorCapacity(cents, line.quantity, row.unitIndex),
+          people: matrix?.[row.unitIndex] ?? null,
         })) }];
       }) });
     }

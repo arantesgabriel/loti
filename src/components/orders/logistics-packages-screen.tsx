@@ -276,7 +276,7 @@ export function LogisticsPackagesScreen({ initialQuery }: { initialQuery: Packag
             <label><input type="radio" name="package-stage-filter" value="received" checked={filterDraft.filter === "received"} onChange={() => setFilterDraft({ ...filterDraft, filter: "received" })} /><span>Recebidos</span><strong>{renderCount("received")}</strong></label>
           </fieldset>
           <div className="orders-package-sheet-pending">
-            <label htmlFor="packages-pending-only"><span>Pendências</span><span>Somente com pendências</span></label>
+            <label htmlFor="packages-pending-only"><span>Com pendências</span><span>Mostrar apenas pacotes com pendências</span></label>
             <input id="packages-pending-only" type="checkbox" role="switch" checked={filterDraft.pendingOnly} onChange={event => setFilterDraft({ ...filterDraft, pendingOnly: event.target.checked })} />
           </div>
           <div className="orders-package-sheet-actions">

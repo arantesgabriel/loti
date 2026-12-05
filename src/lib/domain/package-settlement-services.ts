@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc,desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDatabase } from "../db/connection";
+import { readDatabaseSnapshot } from "../db/read-snapshot";
 import * as s from "../db/schema";
 import * as f from "../db/freight-schema";
 import * as t from "../db/topup-schema";
@@ -196,7 +197,9 @@ export function packageSettlementServices(db: AppDatabase, actorId: string, work
     });
   }
   async function get(packageId: string) {
-    return db.transaction(async tx => {
+    return readDatabaseSnapshot(db, tx => getFromSnapshot(tx, packageId));
+  }
+  async function getFromSnapshot(tx: Pick<AppDatabase, "select">, packageId: string) {
       const context = await freightContext(tx, actorId, packageId, workspaceId, true), content = await freightContent(tx, packageId,true), rows = await readSettlementRows(tx, packageId);
       const latest = rows.versions[0], snapshot = latest ? JSON.parse(latest.snapshotJson) as { paymentId: string | null; receiptIds: string[];refundIds:string[]; people?: CapturedPerson[]; principalPositions?: Parameters<typeof convertSettlementPositions>[0] } : null;
       const refundIds=context.payment?(await netFreightSources(tx,context.payment.id)).active.map(row=>row.id).sort():[];
@@ -217,7 +220,6 @@ export function packageSettlementServices(db: AppDatabase, actorId: string, work
           const receipt = rows.receipts.find(item => item.id === allocation.receiptId);
           return receipt ? [{...receipt, appliedBrlCents: allocation.amountBrlCents, reversed: rows.reversals.some(item => item.receiptId === receipt.id)}] : [];
         }), current: row.versionId === latest?.id })), operations: operations.filter(operation => rows.versions.some(row => row.operationId === operation.id) || rows.receipts.some(row => row.operationId === operation.id) || rows.reversals.some(row => row.operationId === operation.id)) };
-    });
   }
-  return { get, preview: (packageId: string, input: unknown) => issue(packageId, input, true), confirm: issue, previewReceipt: (packageId: string, input: unknown) => receipt(packageId, input, true), recordReceipt: receipt, previewReceiptReversal: (packageId: string, input: unknown) => reverseReceipt(packageId, input, true), reverseReceipt };
+  return { get, getFromSnapshot, preview: (packageId: string, input: unknown) => issue(packageId, input, true), confirm: issue, previewReceipt: (packageId: string, input: unknown) => receipt(packageId, input, true), recordReceipt: receipt, previewReceiptReversal: (packageId: string, input: unknown) => reverseReceipt(packageId, input, true), reverseReceipt };
 }
