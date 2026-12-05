@@ -60,7 +60,18 @@ export function readPackageReconciliation(db: AppDatabase, userId: string, works
     const composition = packageCostComposition(detail);
     const content = await freightContent(tx, packageId, true);
     const ids = [...new Set(detail.reservations.map(row => row.costItemId))];
-    const costs = ids.length ? await tx.select().from(schema.purchaseItemCosts).where(inArray(schema.purchaseItemCosts.id, ids)) : [];
+    const itemIdentity = {
+      name: schema.purchaseItems.name, variant: schema.purchaseItems.variant, visualKey: schema.purchaseItems.visualKey,
+    };
+    const additionalIdentity = {
+      name: schema.purchaseAdditionalOrderItems.name, variant: schema.purchaseAdditionalOrderItems.variant, visualKey: schema.purchaseAdditionalOrderItems.visualKey,
+    };
+    const itemRows = ids.length ? await tx.select({ cost: schema.purchaseItemCosts, original: itemIdentity, additional: additionalIdentity })
+      .from(schema.purchaseItemCosts)
+      .leftJoin(schema.purchaseItems, eq(schema.purchaseItemCosts.purchaseItemId, schema.purchaseItems.id))
+      .leftJoin(schema.purchaseAdditionalOrderItems, eq(schema.purchaseItemCosts.additionalOrderItemId, schema.purchaseAdditionalOrderItems.id))
+      .where(inArray(schema.purchaseItemCosts.id, ids)) : [];
+    const costs = itemRows.map(row => row.cost);
     const orderIds = [...new Set(costs.map(row => row.orderId))];
     const orderCharges = orderIds.length ? await tx.select().from(schema.purchaseCostCharges).where(and(
       inArray(schema.purchaseCostCharges.orderId, orderIds), eq(schema.purchaseCostCharges.chargeType, "products"),
@@ -179,6 +190,9 @@ export function readPackageReconciliation(db: AppDatabase, userId: string, works
         ? !!(isCustoms ? pkg.customsPaidAt : pkg.freightPaidAt)
         : legacy?.paymentStatus === "paid" && !!legacy.paidAt;
       const states = [...new Set(orderIds.map(orderPayment))];
+      const currentPayment: PaymentState | "mixed" = fromOrder
+        ? states.length > 1 ? "mixed" : states[0] ?? "unknown"
+        : paymentState(noCharge, confirmed, cents !== null);
       const itemCents = sumCents(rows.map(row => row.amountCents));
       const unitCents = sumCents(rows.filter(row => row.unitIndex !== null).map(row => row.amountCents));
       const personCents = sumCents(rows.flatMap(row => row.people?.map(share => share.amountCents) ?? []));
@@ -187,7 +201,7 @@ export function readPackageReconciliation(db: AppDatabase, userId: string, works
         ...component,
         cents,
         valueState: noCharge ? "no_charge" : cents === null ? "unknown" : fullyPriced ? "known" : "partial",
-        paymentState: fromOrder ? states.length > 1 ? "mixed" : states[0] ?? "unknown" : paymentState(noCharge, confirmed, cents !== null),
+        paymentState: currentPayment,
         reconciliation: {
           itemCents, unitCents, personCents,
           itemsComplete: fullyPriced && itemCents === cents,
@@ -204,19 +218,24 @@ export function readPackageReconciliation(db: AppDatabase, userId: string, works
       });
     }
 
-    const items = costs.map(cost => {
+    const items = itemRows.map(({ cost, original, additional }) => {
       const captured = valuation?.items.find(row => row.costItemId === cost.id);
       const preview = detail.inheritedPreview?.items.find(row => row.costItemId === cost.id);
       const units = detail.reservations.filter(row => row.costItemId === cost.id);
       const rows = allocations.filter(row => row.costItemId === cost.id);
+      const unitRows = rows.filter(row => row.unitIndex !== null);
       return {
         costItemId: cost.id, orderId: captured?.orderId ?? cost.orderId, trackingId: captured?.trackingId ?? cost.trackingId,
+        identity: original ?? additional,
         purchaseItemId: cost.purchaseItemId, additionalOrderItemId: cost.additionalOrderItemId,
         valuationVersion: captured?.valuationVersion ?? cost.valuationVersion,
         sourceQuantity: captured?.quantity ?? preview?.quantity ?? null,
         reservedQuantity: units.length, productPaymentState: orderPayment(captured?.orderId ?? cost.orderId),
         participants: captured?.participants ?? preview?.participants ?? null,
         components: totals(rows), knownCents: sumCents(rows.map(row => row.amountCents)),
+        averageUnitKnownCents: units.length && unitRows.length
+          && new Set(unitRows.map(row => row.unitIndex)).size === units.length
+          ? Math.round(sumCents(unitRows.map(row => row.amountCents)) / units.length) : null,
         units: units.map(unit => {
           const parts = rows.filter(row => row.unitIndex === unit.unitIndex);
           return { reservationId: unit.id, unitIndex: unit.unitIndex, components: totals(parts), knownCents: sumCents(parts.map(row => row.amountCents)) };
@@ -229,12 +248,34 @@ export function readPackageReconciliation(db: AppDatabase, userId: string, works
       ...(settlement?.claims.flatMap(row => [row.creditorId, row.debtorId]) ?? []),
       ...(funding?.originalSources.map(row => row.personId) ?? []),
     ]);
+    const currentClaims = settlement?.claims.filter(row => row.current) ?? [];
+    const currencies = ["BRL", "CNY"] as const;
     const people = [...peopleIds].sort().map(personId => {
       const attributed = allocations.flatMap(row => (row.people ?? []).filter(share => share.personId === personId).map(share => ({ ...row, amountCents: share.amountCents })));
+      const claims = currentClaims.filter(row => row.debtorId === personId || row.creditorId === personId);
+      const byTransfer = new Map<string, typeof claims>();
+      for (const claim of claims) {
+        const key = JSON.stringify([claim.debtorId, claim.creditorId, claim.currency]);
+        const rows = byTransfer.get(key) ?? [];
+        rows.push(claim);
+        byTransfer.set(key, rows);
+      }
+      const transfers = [...byTransfer.values()].map(rows => ({
+        debtorId: rows[0].debtorId, creditorId: rows[0].creditorId, currency: rows[0].currency,
+        claimIds: rows.map(row => row.id),
+        parts: rows.map(({ id, component, amountMinor }) => ({ id, component, amountMinor })),
+        outstandingMinor: sumCents(rows.map(row => row.outstandingMinor)),
+        appliedMinor: sumCents(rows.map(row => row.amountMinor - row.outstandingMinor)),
+      }));
+      const positions = currencies.map(currency => ({
+        currency,
+        payableMinor: sumCents(transfers.filter(row => row.currency === currency && row.debtorId === personId).map(row => row.outstandingMinor)),
+        receivableMinor: sumCents(transfers.filter(row => row.currency === currency && row.creditorId === personId).map(row => row.outstandingMinor)),
+      })).filter(row => row.payableMinor > 0 || row.receivableMinor > 0);
       return {
         personId, components: totals(attributed), knownCents: sumCents(attributed.map(row => row.amountCents)),
         historicalFundingCents: sumCents(funding?.originalSources.filter(row => row.personId === personId).map(row => row.principalBrlCents + row.feeBrlCents) ?? []),
-        currentFreightClaims: settlement?.claims.filter(row => row.current && (row.debtorId === personId || row.creditorId === personId)) ?? [],
+        currentFreightClaims: claims, transfers, positions,
       };
     });
 
@@ -269,6 +310,10 @@ export function readPackageReconciliation(db: AppDatabase, userId: string, works
         ? detail.manifests.reduce<number | null>((latest, row) => latest === null ? row.revision : Math.max(latest, row.revision), null)
         : null,
       complete: components.every(row => row.reconciliation.unitsComplete && row.reconciliation.peopleComplete),
+      peopleComplete: components.every(row => row.reconciliation.peopleComplete),
+      attributedKnownCents: sumCents(people.map(row => row.knownCents)),
+      outstandingFreight: currencies.filter(currency => currentClaims.some(row => row.currency === currency))
+        .map(currency => ({ currency, amountMinor: sumCents(currentClaims.filter(row => row.currency === currency).map(row => row.outstandingMinor)) })),
       knownCents: sumCents(components.flatMap(row => row.cents === null ? [] : [row.cents])),
       valuationError: detail.valuationError,
       components, items, people, allocations,

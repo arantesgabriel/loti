@@ -10,14 +10,16 @@ const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" 
 const freightCents: Record<string, number> = { F2: 7575, F3: 7575, F5: 7500 };
 
 let cookies: Awaited<ReturnType<BrowserContext["cookies"]>> = [];
-test.beforeAll(async ({ playwright }) => {
+test.beforeAll(async ({ playwright, baseURL, storageState }) => {
   test.skip(!path, "Requires an isolated overview matrix fixture.");
-  const client = await playwright.request.newContext({ baseURL: "http://localhost:3147", extraHTTPHeaders: { origin: "http://localhost:3147" } });
+  const origin = new URL(baseURL!).origin;
+  const client = await playwright.request.newContext({ baseURL: origin, storageState, extraHTTPHeaders: { origin } });
   try {
     const login = await client.post("/api/auth/sign-in/email", {
       data: { email: "organizer@reconciliation.loti.test", password: freightReviewPassword },
     });
     expect(login.status()).toBe(200);
+    expect(new URL(login.url()).origin).toBe(origin);
     cookies = (await client.storageState()).cookies;
   } finally {
     await client.dispose();
@@ -121,10 +123,11 @@ for (const [width, height] of [[390, 844], [360, 800]] as const) {
     await sort.click();
     await page.getByRole("radio", { name: "Mais antigos" }).click();
     await expect(page).toHaveURL(/filter=preparing&pendingOnly=true&search=Cen%C3%A1rio&sort=oldest/);
+    await expect(page.locator(".orders-package-table-wrap")).toHaveAttribute("aria-busy", "false");
     const card = page.getByRole("link", { name: /^Cenário/, exact: false }).last();
-    await card.scrollIntoViewIfNeeded();
+    await card.evaluate(link => link.scrollIntoView({ block: "center", behavior: "instant" }));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
     const originalY = await page.evaluate(() => window.scrollY);
-    expect(originalY).toBeGreaterThan(0);
     await card.click();
     await page.getByRole("navigation", { name: "Localização" }).getByRole("link", { name: "Pacotes" }).click();
     await expect(page).toHaveURL(/filter=preparing&pendingOnly=true&search=Cen%C3%A1rio&sort=oldest/);

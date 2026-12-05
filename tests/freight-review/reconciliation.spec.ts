@@ -15,13 +15,16 @@ const tables = [
   "hubbuy_balance_entries", "hubbuy_balance_consumptions", "topup_fee_allocations",
 ];
 
-test("authenticated previews are read-only and package costs reconcile before and after repayments", async ({ playwright }) => {
+test("authenticated previews are read-only and package costs reconcile before and after repayments", async ({ playwright, baseURL }) => {
   test.skip(!fixturePath, "Requires a fresh isolated package reconciliation fixture.");
   if (!/^data\/freight-review-[a-z0-9-]+\.sqlite\.scenario\.json$/i.test(fixturePath!)) throw new Error("Invalid fixture path.");
   const fixture = JSON.parse(readFileSync(fixturePath!, "utf-8"));
   expect(fixture.case).toBe("package-reconciliation");
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseURL!).hostname)) {
+    throw new Error("The HTTP snapshot test must use the local server attached to its disposable database.");
+  }
   const { client } = openDatabase(`file:${fixturePath!.slice(0, -".scenario.json".length)}`);
-  const origin = "http://localhost:3147";
+  const origin = new URL(baseURL!).origin;
   const headers = { origin };
   const user = await playwright.request.newContext({ baseURL: origin, extraHTTPHeaders: { ...headers, "X-Forwarded-For": "203.0.113.94" } });
   const outsider = await playwright.request.newContext({ baseURL: origin, extraHTTPHeaders: { ...headers, "X-Forwarded-For": "203.0.113.95" } });
@@ -89,6 +92,11 @@ test("authenticated previews are read-only and package costs reconcile before an
     const initial = await read();
     expect(initial.complete).toBe(true);
     expect(initial.knownCents).toBe(18943);
+    expect(initial.attributedKnownCents).toBe(18943);
+    expect(initial.outstandingFreight).toEqual([{ currency: "BRL", amountMinor: 5050 }]);
+    expect(initial.items.map(row => [row.identity?.name, row.averageUnitKnownCents])).toEqual(expect.arrayContaining([
+      ["Item de A", 5843], ["Item compartilhado", 6550],
+    ]));
     expect(initial.components.map(row => row.cents)).toEqual([5000, 68, 1800, 7500, 75, 4500]);
     expect(initial.items.reduce((sum, item) => sum + item.knownCents, 0)).toBe(18943);
     expect(initial.items.flatMap(item => item.units).reduce((sum, unit) => sum + unit.knownCents, 0)).toBe(18943);
@@ -111,6 +119,8 @@ test("authenticated previews are read-only and package costs reconcile before an
     })).data;
     const after = await read();
     expect(pending(after)).toBe(2525);
+    expect(after.attributedKnownCents).toBe(initial.attributedKnownCents);
+    expect(after.outstandingFreight).toEqual([{ currency: "BRL", amountMinor: 2525 }]);
     expect(after.knownCents).toBe(initial.knownCents);
     expect(after.freightFunding).toEqual(initial.freightFunding);
     expect(after.allocations).toEqual(initial.allocations);

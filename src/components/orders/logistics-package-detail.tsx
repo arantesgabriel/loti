@@ -20,6 +20,7 @@ import { useWorkspace } from "@/components/workspace-provider";
 import "./orders.css";
 import "./package-detail-workspace.css";
 import "@/components/packages/product-costs.css";
+import { ReconciledParticipants, ReconciledProducts, ReconciliationState, type Reconciliation } from "./logistics-package-reconciliation";
 import { FreightFinancePanel, type FreightOverview } from "@/components/packages/freight-finance-panel";
 import { packageCostComposition } from "@/lib/domain/logistics-package-cost-composition";
 import { LogisticsPackageOverview, type PackageOverviewPending } from "./logistics-package-overview";
@@ -235,12 +236,15 @@ export function LogisticsPackageDetail({
   const [closingOpen, setClosingOpen] = useState(false);
   const [allocationsOpen, setAllocationsOpen] = useState(false);
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
-  const [contentOpen, setContentOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"overview" | "products" | "participants">("overview");
-  const contentTrigger = useRef<HTMLButtonElement>(null);
-  const productTrigger = useRef<HTMLButtonElement | null>(null);
-  const backToProducts = useRef<HTMLButtonElement>(null);
-  const [productDetailId, setProductDetailId] = useState<string | null>(null);
+  const [expandedProductId, setExpandedProductId] = useState<string | null>(null);
+  const [originProductId, setOriginProductId] = useState<string | null>(null);
+  const [statementPersonId, setStatementPersonId] = useState<string | null>(null);
+  const [reconciliation, setReconciliation] = useState<Reconciliation | null>(null);
+  const [reconciliationError, setReconciliationError] = useState("");
+  const [reconciliationBusy, setReconciliationBusy] = useState(true);
+  const [reconciliationGeneration, refreshReconciliation] = useState(0);
+  const originTrigger = useRef<HTMLButtonElement | null>(null);
   const [stageDialogOpen, setStageDialogOpen] = useState(false);
   const [selectedLogisticsStage, setSelectedLogisticsStage] = useState<LogisticsStage>("preparing");
   const [regressionConfirmed, setRegressionConfirmed] = useState(false);
@@ -249,20 +253,43 @@ export function LogisticsPackageDetail({
     function selectLinkedTab() {
       const hash = window.location.hash;
       if (hash === "#orders-package-content-title") setActiveTab("products");
-      if (hash === "#pagamento-hubbuy" || hash === "#acerto-frete" || hash.startsWith("#cobranca-")) setActiveTab("participants");
+      if (hash === "#pagamento-hubbuy" || hash === "#acerto-frete" || hash.startsWith("#cobranca-")) {
+        setStatementPersonId(null);
+        setActiveTab("participants");
+      }
     }
     selectLinkedTab();
     window.addEventListener("hashchange", selectLinkedTab);
     return () => window.removeEventListener("hashchange", selectLinkedTab);
   }, []);
 
-  useEffect(() => {
-    if (contentOpen && productDetailId) backToProducts.current?.focus();
-  }, [contentOpen, productDetailId]);
 
   useEffect(() => registerWorkspaceDraft("logistics-package-editor", action !== null || stageDialogOpen), [registerWorkspaceDraft, action, stageDialogOpen]);
 
   const url = "/api/logistics/packages/" + encodeURIComponent(packageId);
+  const reconciliationRevision = data?.pkg.revision;
+  const readReconciliation = activeTab !== "overview";
+  useEffect(() => {
+    if (!readReconciliation || reconciliationRevision === undefined) return;
+    const controller = new AbortController();
+    const start = setTimeout(async () => {
+      setReconciliationBusy(true);
+      const response = await costRequest<Reconciliation>(url + "/finance?view=reconciliation", undefined, workspace.workspaceId, controller.signal);
+      if (controller.signal.aborted) return;
+      if (response.ok && response.data) {
+        setReconciliation(response.data);
+        setReconciliationError("");
+      } else {
+        setReconciliationError(response.error ?? "Não foi possível carregar a composição do pacote.");
+      }
+      setReconciliationBusy(false);
+    }, 0);
+    return () => {
+      clearTimeout(start);
+      controller.abort();
+    };
+  }, [readReconciliation, reconciliationRevision, reconciliationGeneration, url, workspace.workspaceId]);
+
   const warehouseUrl = "/api/warehouse?packageId=" + encodeURIComponent(packageId) + "&pageSize=100";
 
   const loadWarehouse = useCallback((signal: AbortSignal) => {
@@ -543,7 +570,7 @@ export function LogisticsPackageDetail({
         count: data.reservations.filter((reservation) => reservation.costItemId === costItemId).length,
       };
     });
-  const productDetail = warehouse?.rows.find(row => row.costItemId === productDetailId);
+  const productDetail = warehouse?.rows.find(row => row.costItemId === originProductId);
   const warehouseFeedback = warehouseError ? (
     <div>
       <p role="alert">{warehouseError}</p>
@@ -569,9 +596,6 @@ export function LogisticsPackageDetail({
   const freightActionLabel = freightAction === "correct_freight" ? "Corrigir orçamento do frete" : "Informar orçamento do frete";
   const canCloseFinancial = contentClosed && freightPaid && customsResolved && !data.hasOutstandingFreight;
   const canDispatch = pkg.reviewState === "confirmed" && contentClosed && freightPaid && data.inPackage;
-  const contentSummary = packageItems.length
-    ? `${packageItems.length} ${packageItems.length === 1 ? "produto vinculado" : "produtos vinculados"} ao pacote`
-    : "Nenhum produto vinculado ao pacote";
   const closeBlockers = [
     pkg.reviewState !== "confirmed" && "Confira o pacote.",
     !contentClosed && "Feche o conteúdo do pacote.",
@@ -697,7 +721,7 @@ export function LogisticsPackageDetail({
           <MoreHorizontal size={20} aria-hidden="true" />
         </Button>
       </header>
-      <div className="package-v22-tabs" role="tablist" aria-label="Detalhes do pacote">
+      <div className="package-v22-tabs" data-cost-tab={activeTab !== "overview"} role="tablist" aria-label="Detalhes do pacote">
         {packageTabs.map(([tab, label], index) =>
           <button type="button" role="tab" key={tab} id={`package-tab-${tab}`} aria-controls={`package-panel-${tab}`}
             aria-selected={activeTab === tab} tabIndex={activeTab === tab ? 0 : -1} onClick={() => setActiveTab(tab)}
@@ -719,18 +743,51 @@ export function LogisticsPackageDetail({
       </p>}
 
       <section id="package-panel-products" role="tabpanel" aria-labelledby="package-tab-products" hidden={activeTab !== "products"} className="package-v22-overview">
-        <section className="package-v22-card" aria-labelledby="orders-package-content-title">
-          <h2 id="orders-package-content-title">Produtos</h2>
-          <p>{contentSummary}</p>
+        {activeTab === "products" && <>
+          {warehouseFeedback}
+          <ReconciliationState data={reconciliation} error={reconciliationError} busy={reconciliationBusy} retry={() => refreshReconciliation(value => value + 1)}>
+            {value => <ReconciledProducts data={value} personName={personName} selected={expandedProductId} onSelect={setExpandedProductId}
+              onPerson={id => { setStatementPersonId(id); setActiveTab("participants"); }}
+              identity={item => {
+                const row = packageItems.find(candidate => candidate.costItemId === item.costItemId)?.row;
+                const name = item.identity?.name ?? "Item da origem financeira";
+                const purchaseId = row && warehouse?.origins.find(origin => origin.trackingId === row.cost.trackingId)?.purchaseId;
+                const qcItemId = row?.cost.purchaseItemId ? `purchase:${row.cost.purchaseItemId}`
+                  : row?.cost.additionalOrderItemId ? `additional:${row.cost.additionalOrderItemId}` : null;
+                return {
+                  marker: <ProductCategoryMarker visualKey={item.identity?.visualKey ?? "generic"} />,
+                  actions: row && <div className="package-v22-reading-actions">
+                    <Button size="sm" variant="ghost" onClick={event => {
+                      originTrigger.current = event.currentTarget;
+                      setOriginProductId(item.costItemId);
+                    }}>{row.order.kind === "additional" ? "Ver pedido adicional" : "Ver pedido original"}</Button>
+                    {row.qcCount > 0 && purchaseId && qcItemId && <QcGalleryButton purchaseId={purchaseId} itemId={qcItemId} itemName={name}
+                      triggerLabel="Ver fotos QC" triggerAriaLabel={`Ver fotos QC de ${name}`} />}
+                  </div>,
+                };
+              }} />}
+          </ReconciliationState>
           {editable && mounting && hasUnits && <Button id="package-close-content" size="sm" variant={freightPaid ? "default" : "outline"} onClick={() => setAction("close_content")}>Fechar conteúdo</Button>}
-          {hasUnits && <Button ref={contentTrigger} type="button" variant="outline" aria-haspopup="dialog" onClick={() => setContentOpen(true)}>Ver produtos do pacote ({packageItems.length})</Button>}
-        </section>
+        </>}
       </section>
 
       <FreightFinancePanel key={packageId} packageId={packageId} revision={pkg.revision} packageHistory={packageHistory}
+        showManagementCards={statementPersonId === null}
         showManagement={activeTab === "participants"} renderOverview={finance => <section id="package-panel-overview" role="tabpanel" aria-labelledby="package-tab-overview" hidden={activeTab !== "overview"}>{renderOverview(finance)}</section>}
-        onRefresh={async () => { await load(); await invalidateLogistics(); }} />
-
+        participants={<ReconciliationState data={reconciliation} error={reconciliationError} busy={reconciliationBusy}
+          retry={() => refreshReconciliation(value => value + 1)}>
+          {value => <ReconciledParticipants data={value} personName={personName} selected={statementPersonId} onSelect={setStatementPersonId}
+            onProduct={id => {
+              setExpandedProductId(id);
+              setActiveTab("products");
+              requestAnimationFrame(() => document.getElementById(`package-product-trigger-${id}`)?.focus());
+            }} actionsAvailable={!reconciliationError && !reconciliationBusy && reconciliation?.revision === pkg.revision} />}
+        </ReconciliationState>}
+        onRefresh={async () => {
+          await load();
+          refreshReconciliation(value => value + 1);
+          await invalidateLogistics();
+        }} />
       <DialogSurface title="Encerramento financeiro" open={closingOpen} onOpenChange={setClosingOpen}>
         {pkg.financialClosedAt
           ? <p>Custos encerrados em {formatRecordedAt(pkg.financialClosedAt)}. Consulte os registros em Histórico e recibos.</p>
@@ -920,66 +977,13 @@ export function LogisticsPackageDetail({
         </section>
       </Surface>
 
-      <DialogSurface
-        open={contentOpen}
-        onOpenChange={open => {
-          setContentOpen(open);
-          if (!open) {
-            setProductDetailId(null);
-            productTrigger.current = null;
-          }
-        }}
-        returnFocusTo={contentTrigger}
-        title={productDetail?.name ?? "Produtos do pacote"}
-        subtitle={productDetail
-          ? productDetail.source.variant || (productDetail.order.kind === "additional" ? "Pedido adicional" : "Pedido original")
-          : contentSummary}
-        headingIcon={productDetail && <ProductCategoryMarker visualKey={productDetail.source.visualKey} />}
-        className="orders-foundation orders-package-product-dialog package-content-dialog"
-      >
-        {warehouseFeedback}
-        <ul className="package-content-items" hidden={!!productDetail}>
-          {packageItems.map(item => {
-            const row = item.row;
-            const purchaseId = row && warehouse?.origins.find(origin => origin.trackingId === row.cost.trackingId)?.purchaseId;
-            const qcItemId = row?.cost.purchaseItemId ? `purchase:${row.cost.purchaseItemId}`
-              : row?.cost.additionalOrderItemId ? `additional:${row.cost.additionalOrderItemId}` : null;
-            const product = <>
-              <ProductCategoryMarker visualKey={row?.source.visualKey ?? "generic"} />
-              <span className="orders-package-product-copy">
-                <span className="orders-package-product-identity">
-                  <strong>{item.name}</strong>
-                  {row && <small>{row.source.variant || (row.order.kind === "additional" ? "Pedido adicional" : "Pedido original")}</small>}
-                </span>
-                <span className="orders-package-product-quantity">{item.count} un.</span>
-              </span>
-            </>;
-            return <li key={item.costItemId}>
-              {row ? <button type="button" className="orders-package-product-row" onClick={event => {
-                productTrigger.current = event.currentTarget;
-                setProductDetailId(item.costItemId);
-              }}>{product}</button> : <div className="orders-package-product-row">{product}</div>}
-              {row && row.qcCount > 0 && purchaseId && qcItemId && (
-                <div className="package-content-item-qc">
-                  <QcGalleryButton purchaseId={purchaseId} itemId={qcItemId} itemName={item.name}
-                    galleryPreview galleryPreviewLimit={3} labelCover triggerLabel="Ver fotos"
-                    triggerAriaLabel={`Ver fotos QC de ${item.name}`} />
-                </div>
-              )}
-            </li>;
-          })}
-        </ul>
-        {productDetail && warehouse && <>
-          <Button ref={backToProducts} type="button" variant="ghost" size="sm" onClick={() => {
-            setProductDetailId(null);
-            requestAnimationFrame(() => productTrigger.current?.focus());
-          }}>Voltar aos produtos</Button>
-          <OrderDetailPanel row={productDetail} data={warehouse} members={workspace.members} readOnly />
-        </>}
-      </DialogSurface>
-
-
-
+      {productDetail && warehouse && <DialogSurface open onOpenChange={open => { if (!open) setOriginProductId(null); }}
+        returnFocusTo={originTrigger} title={productDetail.name}
+        subtitle={productDetail.source.variant || (productDetail.order.kind === "additional" ? "Pedido adicional" : "Pedido original")}
+        headingIcon={<ProductCategoryMarker visualKey={productDetail.source.visualKey} />}
+        className="orders-foundation orders-package-product-dialog package-content-dialog">
+        <OrderDetailPanel row={productDetail} data={warehouse} members={workspace.members} readOnly />
+      </DialogSurface>}
       <DialogSurface
         open={moreActionsOpen}
         onOpenChange={setMoreActionsOpen}

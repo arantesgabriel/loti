@@ -1,4 +1,5 @@
 "use client";
+import { ReconciliationActionsContext } from "../orders/logistics-package-reconciliation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -81,23 +82,24 @@ function SettlementForm({value,topups,url,onClose,onRefresh}:{value:Finance;topu
     <FinancialOccurrence date={date} setDate={setDate} reason={reason} setReason={setReason}/>
   </FinancialReviewSurface>;
 }
-function ReceiptForm({value,claim,original,reverse,url,onClose,onRefresh,onRecorded}:{value:Finance;claim?:Claim;original?:Receipt;reverse?:boolean;url:string;onClose:()=>void;onRefresh:()=>Promise<void>;onRecorded:()=>void}){
+function ReceiptForm({value,claim,original,reverse,statement=false,url,onClose,onRefresh,onRecorded}:{value:Finance;claim?:Claim;original?:Receipt;reverse?:boolean;statement?:boolean;url:string;onClose:()=>void;onRefresh:()=>Promise<void>;onRecorded:()=>void}){
   const {data}=useWorkspace(),settlement=value.settlement!,latest=settlement.latest!;
   const debtor=claim?.debtorId??original!.creditorId,creditor=claim?.creditorId??original!.debtorId;
   const eligible=settlement.claims.filter(row=>row.current&&row.currency==="BRL"&&row.debtorId===debtor&&row.creditorId===creditor&&row.outstandingMinor>0);
-  const [amount,setAmount]=useState(!claim&&original?inputMoney(settlement.excesses.find(row=>row.receiptId===original.id)?.openBrlCents??0):""),[allocated,setAllocated]=useState<Record<string,string>>({}),[excess,setExcess]=useState(false),[reference,setReference]=useState(""),[date,setDate]=useState(localOccurrence),[reason,setReason]=useState("");
+  const available = eligible.reduce((sum, row) => sum + row.outstandingMinor, 0);
+  const remainingByClaim = () => Object.fromEntries(eligible.map(row => [row.id, inputMoney(row.outstandingMinor)]));
+  const [amount,setAmount]=useState(statement ? inputMoney(available) : !claim&&original?inputMoney(settlement.excesses.find(row=>row.receiptId===original.id)?.openBrlCents??0):""),[allocated,setAllocated]=useState<Record<string,string>>(() => statement ? remainingByClaim() : {}),[excess,setExcess]=useState(false),[reference,setReference]=useState(""),[date,setDate]=useState(localOccurrence),[reason,setReason]=useState("");
   const person=(id:string)=>data.members.find(row=>row.id===id)?.name??"Participante";
   const single = eligible.length === 1 ? eligible[0] : undefined;
   const observed = draftMinor(amount, "BRL");
-  const available = eligible.reduce((sum, row) => sum + row.outstandingMinor, 0);
   const direction = `${person(debtor)} pagou a ${person(creditor)}`;
   const makeCommand=()=>{
     const common={expectedRevision:value.freight.pkg.revision,occurredAt:new Date(date).toISOString(),reason};
     if(reverse)return {...common,receiptId:original!.id,confirmedRegistrationError:true};
     return {...common,versionId:latest.id,debtorId:debtor,creditorId:creditor,amountBrlCents:moneyValue(amount,"BRL"),allocations:Object.entries(single?{[single.id]:inputMoney(Math.min(single.outstandingMinor,moneyValue(amount,"BRL")))}:allocated).flatMap(([claimId,amount])=>moneyValue(amount,"BRL")>0?[{claimId,amountBrlCents:moneyValue(amount,"BRL")}]:[]),confirmedExcess:excess,returnsReceiptId:original?.id??null,externalReference:reference.trim()||null};
   };
-  return <FinancialReviewSurface confirmLabel={reverse?"Anular registro":"Confirmar PIX"} title={reverse?"Anular registro de transferência":original?"Registrar devolução real de excesso":`Registrar PIX · ${direction}`} description={reverse?"A anulação reabre a capacidade e não afirma devolução bancária.":"Registre um fato já ocorrido. O Loti não executa PIX nem altera o saldo HubBuy por esta transferência."} url={url} previewOperation={reverse?"receipt.reversal.preview":"receipt.preview"} confirmOperation={reverse?"receipt.reverse":"receipt.record"} identity={value.freight.pkg.id+(original?.id??claim?.id??"")} makeCommand={makeCommand} revisionKey={`${value.freight.pkg.revision}:${latest.id}`} onClose={onClose} onRefresh={onRefresh} onConfirmed={claim && !reverse ? onRecorded : undefined}>
-    {!reverse&&<><p><strong>{person(debtor)}</strong> pagou a <strong>{person(creditor)}</strong></p><MoneyField label="BRL efetivamente transferidos" value={amount} onChange={next=>{setAmount(next);setExcess(false);}}/>{!original&&<section><p>Em aberto: <strong>{formatBrlMinor(available)}</strong></p><Button type="button" variant="outline" onClick={()=>{setAmount(inputMoney(available));setExcess(false);if(!single)setAllocated(Object.fromEntries(eligible.map(row=>[row.id,inputMoney(row.outstandingMinor)])));}}>Usar valor em aberto</Button>{single&&observed!==null&&<p>Restante após o PIX: <strong>{formatBrlMinor(Math.max(0,available-observed))}</strong></p>}{!single&&eligible.map(row=><MoneyField key={row.id} label={`${row.component==="fee"?"Taxa":"Obrigação"} · aberto ${formatBrlMinor(row.outstandingMinor)}`} value={allocated[row.id]??"0,00"} onChange={value=>setAllocated(current=>({...current,[row.id]:value}))}/>)}{(!single||(observed??0)>available)&&<label className="financial-check"><input type="checkbox" checked={excess} onChange={event=>setExcess(event.target.checked)}/>Houve excesso real. Registrar o valor não alocado como crédito de quem pagou, a devolver.</label>}</section>}<label>Referência da transferência<input value={reference} maxLength={200} onChange={event=>setReference(event.target.value)}/></label></>}
+  return <FinancialReviewSurface confirmLabel={reverse?"Anular registro":statement?"Confirmar registro":"Confirmar PIX"} title={reverse?"Anular registro de transferência":statement?"Registrar repasse":original?"Registrar devolução real de excesso":`Registrar PIX · ${direction}`} description={reverse?"A anulação reabre a capacidade e não afirma devolução bancária.":statement?"Esta ação registra uma transferência já realizada.":"Registre um fato já ocorrido. O Loti não executa PIX nem altera o saldo HubBuy por esta transferência."} url={url} previewOperation={reverse?"receipt.reversal.preview":"receipt.preview"} confirmOperation={reverse?"receipt.reverse":"receipt.record"} identity={value.freight.pkg.id+(original?.id??claim?.id??"")} makeCommand={makeCommand} revisionKey={`${value.freight.pkg.revision}:${latest.id}`} onClose={onClose} onRefresh={onRefresh} onConfirmed={claim && !reverse ? onRecorded : undefined}>
+    {!reverse&&<><p><strong>{person(debtor)}</strong> pagou a <strong>{person(creditor)}</strong></p><MoneyField label="BRL efetivamente transferidos" value={amount} onChange={next=>{setAmount(next);setExcess(false);}}/>{!original&&<section><p>Em aberto: <strong>{formatBrlMinor(available)}</strong></p><Button type="button" variant="outline" onClick={()=>{setAmount(inputMoney(available));setExcess(false);if(!single)setAllocated(remainingByClaim());}}>Usar valor em aberto</Button>{single&&observed!==null&&<p>Restante após o PIX: <strong>{formatBrlMinor(Math.max(0,available-observed))}</strong></p>}{!single&&eligible.map(row=><MoneyField key={row.id} label={`${row.component==="fee"?"Taxa":"Obrigação"} · aberto ${formatBrlMinor(row.outstandingMinor)}`} value={allocated[row.id]??"0,00"} onChange={value=>setAllocated(current=>({...current,[row.id]:value}))}/>)}{(!single||(observed??0)>available)&&<label className="financial-check"><input type="checkbox" checked={excess} onChange={event=>setExcess(event.target.checked)}/>Houve excesso real. Registrar o valor não alocado como crédito de quem pagou, a devolver.</label>}</section>}<label>Referência da transferência<input value={reference} maxLength={200} onChange={event=>setReference(event.target.value)}/></label></>}
     <FinancialOccurrence date={date} setDate={setDate} reason={reason} setReason={setReason}/>
   </FinancialReviewSurface>;
 }
@@ -119,7 +121,7 @@ function FreightCalculationHistory({ freight, url, view }: { freight: Freight; u
   return <div className="financial-form"><label>Pagamento para conferir<select disabled={busy} value={selection} onChange={event=>{setSelection(event.target.value);setPage(null);}}>{freight.payments.map((payment,index)=><option key={payment.id} value={payment.id}>Registro {index+1} · {payment.nativeCurrency==="CNY"?formatCnyMinor(payment.nativeMinor):formatBrlMinor(payment.nativeMinor)}</option>)}</select></label><p className="muted">Matriz capturada no pagamento ou na última revisão do acerto. Cada parcela mantém sua fonte, unidade e participante.</p><Button size="sm" variant="outline" disabled={busy||!selection} aria-busy={busy} onClick={()=>void load()}><PendingLabel pending={busy} label="Carregando parcelas…">Conferir cálculo por unidade</PendingLabel></Button>{error&&<p role="alert">{error}</p>}{page&&<><ul aria-label="Parcelas capturadas">{page.items.map(row=><li key={row.id}>{page.labels?.[row.costItemId]??"Produto"} · unidade {row.unitIndex+1} · {person(row.personId)} · {row.component==="native"?"Obrigação nativa":row.component==="historical"?"Base histórica":"Taxa"}: {row.component==="native"&&page.nativeCurrency==="CNY"?formatCnyMinor(row.amountMinor):formatBrlMinor(row.amountMinor)}</li>)}</ul>{page.nextOffset!==null&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>void load(page.nextOffset!)}>Carregar mais parcelas</Button>}</>}</div>;
 }
 type Consultation = "funding" | "settlement" | "calculation" | "history";
-type ReceiptAction = { claim?: Claim; original?: Receipt; reverse?: boolean };
+type ReceiptAction = { claim?: Claim; original?: Receipt; reverse?: boolean; statement?: boolean };
 
 function FinanceMenu({ label, children }: { label: string; children: ReactNode }) {
   return <Menu.Root>
@@ -197,13 +199,15 @@ export type FreightOverview = {
   onCalculation?: () => void;
 };
 
-export function FreightFinancePanel({ packageId, revision, onRefresh, packageHistory, renderOverview, showManagement = true }: {
+export function FreightFinancePanel({ packageId, revision, onRefresh, packageHistory, renderOverview, participants, showManagement = true, showManagementCards = true }: {
   packageId: string;
   revision: number;
   onRefresh: () => Promise<void>;
   packageHistory: ReactNode;
   renderOverview?: (finance: FreightOverview) => ReactNode;
+  participants?: ReactNode;
   showManagement?: boolean;
+  showManagementCards?: boolean;
 }) {
   const {data} = useWorkspace();
   const [value, setValue] = useState<Finance | null>(null);
@@ -322,7 +326,8 @@ export function FreightFinancePanel({ packageId, revision, onRefresh, packageHis
     setReceipt(null);
     const preferred = receiptTrigger.current;
     requestAnimationFrame(() => {
-      const target = preferred?.isConnected && !receiptSucceeded.current ? preferred : settlementEntry.current;
+      const target = preferred?.isConnected && !receiptSucceeded.current ? preferred
+        : document.getElementById("package-person-freight") ?? settlementEntry.current;
       target?.focus({ preventScroll: true });
     });
   }
@@ -346,7 +351,8 @@ export function FreightFinancePanel({ packageId, revision, onRefresh, packageHis
     </PackageSurface>
   </>;
   if (!value) return <>
-    <section className="package-finance" aria-labelledby="package-finance-title">
+    {showManagement && participants && <div id="package-panel-participants" role="tabpanel" aria-labelledby="package-tab-participants">{participants}</div>}
+    <section className="package-finance" aria-labelledby="package-finance-title" hidden={!showManagementCards}>
       <h2 id="package-finance-title">Gestão financeira</h2>
       {error ? <div role="alert">
         <p>{error}</p>
@@ -375,6 +381,11 @@ export function FreightFinancePanel({ packageId, revision, onRefresh, packageHis
     format: currency === "BRL" ? formatBrlMinor : formatCnyMinor,
   })).filter(row => claims.some(claim => claim.currency === row.currency));
   const mutable = freight.pkg.reviewState === "confirmed" && !freight.pkg.financialClosedAt && freight.pkg.stage === "preparing";
+  const canRecord = (id: string) => !freight.pkg.financialClosedAt && !error && !refreshing && !!settlement?.latest && !settlement.needsReview
+    && claims.some(row => row.id === id && row.currency === "BRL" && row.outstandingMinor > 0)
+    && (settlement.latest.fromCnyMinor !== null || freight.payments.find(row => row.id === settlement.latest?.paymentId)?.nativeCurrency !== "CNY");
+  const canReverse = (id: string) => !freight.pkg.financialClosedAt && !error && !refreshing && !!settlement?.activeReceipts.some(row => row.id === id)
+    && !settlement.activeReceipts.some(row => row.returnsReceiptId === id);
   const canIssue = !!freight.pkg.contentClosedAt && (!!payment || !!settlement?.latest);
   const accountReady = freight.account?.reconciled && freight.account.account.status === "active";
   const ownPosition = settlement?.latest?.centralizerId === data.currentUser.id
@@ -457,7 +468,20 @@ export function FreightFinancePanel({ packageId, revision, onRefresh, packageHis
       onCalculation: freight.payments.length ? () => openConsultation("calculation") : undefined,
     })}
     {showManagement && <div id="package-panel-participants" role={renderOverview ? "tabpanel" : undefined} aria-labelledby={renderOverview ? "package-tab-participants" : undefined}>
-    <section className="package-finance" aria-labelledby="package-finance-title">
+    {!showManagementCards && receiptFeedback > 0 && <p className="package-v22-card" role="status">Repasse registrado.</p>}
+    <ReconciliationActionsContext.Provider value={{
+      canRecord,
+      record: id => {
+        const claim = claims.find(row => row.id === id);
+        if (claim && canRecord(id)) openReceipt({ claim, statement: true });
+      },
+      canReverse,
+      reverse: id => {
+        const original = settlement?.activeReceipts.find(row => row.id === id);
+        if (original && canReverse(id)) openReceipt({ original, reverse: true });
+      },
+    }}>{participants}</ReconciliationActionsContext.Provider>
+    <section className="package-finance" aria-labelledby="package-finance-title" hidden={!showManagementCards}>
       <h2 id="package-finance-title">Gestão financeira</h2>
       <p className="package-section-description">Financiamento e acertos entre participantes.</p>
       {error && <div className="package-finance-error" role="alert">
