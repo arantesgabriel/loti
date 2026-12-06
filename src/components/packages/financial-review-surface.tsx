@@ -1,7 +1,7 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Surface } from "@/components/ui/surface";
+import { Surface, SurfaceFooter } from "@/components/ui/surface";
 import { useWorkspace } from "@/components/workspace-provider";
 import { formatBrlMinor, formatCnyMinor, parseFinancialMinor } from "@/lib/domain/financial-money";
 import { costRequest } from "./package-cost-client";
@@ -59,11 +59,13 @@ export function FinancialReview({ value, members }: { value: Review; members: { 
     {value.allocations && <details><summary>Cálculo por unidade e participante</summary><p className="muted">Cada unidade física conta uma vez. A parcela compartilhada segue os pesos preservados do produto.</p>{value.allocations.map(group=><section key={group.component}><h4>{group.component==="native"?"Obrigação nativa":group.component==="fee"?"Taxa BRL":"Base histórica BRL"}</h4><ul>{group.allocations.map((row,index)=><li key={index}>{value.content?.labels?.[row.costItemId]??"Produto"} · unidade {row.unitIndex+1} · {person(row.personId)} · {row.sourceId && sourceOwners.has(row.sourceId) && `fonte ${sourceOwners.get(row.sourceId)} · `}{group.component==="native" && value.nativeCurrency!=="BRL"?formatCnyMinor(row.amountMinor):formatBrlMinor(row.amountMinor)}</li>)}</ul></section>)}</details>}
   </div>;
 }
-export function FinancialReviewSurface({ title, description, url, previewOperation, confirmOperation, makeCommand, children, onClose, onRefresh, onConfirmed, identity, revisionKey, approval, confirmLabel = "Confirmar registro" }: {
+export function FinancialReviewSurface({ title, description, url, previewOperation, confirmOperation, makeCommand, children, onClose, onRefresh, onConfirmed, identity, revisionKey, approval, confirmLabel = "Confirmar registro", compact = false }: {
   title: string; description: string; url: string; previewOperation: string; confirmOperation: string; makeCommand: () => Record<string, unknown>;
   children: React.ReactNode; onClose: () => void; onRefresh: () => Promise<void>; onConfirmed?: () => void; identity: string; revisionKey?: string; approval?: (review: Review, command: Record<string, unknown>) => {label: string; apply: (command: Record<string, unknown>) => Record<string, unknown>} | undefined; confirmLabel?: string;
+  compact?: boolean;
 }) {
   const { data, registerWorkspaceDraft } = useWorkspace();
+  const formId = useId();
   const key = `loti.finance:${data.currentUser.id}:${data.workspaceId}:${identity}:${confirmOperation}`;
   const [pending, setPending] = useState<Record<string, unknown> | null>(() => { try { return JSON.parse(sessionStorage.getItem(key) ?? "null"); } catch { return null; } });
   const [reviewKey, setReviewKey] = useState<string>();
@@ -108,12 +110,18 @@ export function FinancialReviewSurface({ title, description, url, previewOperati
   }
   const visibleReview = reviewKey === revisionKey ? review : null;
   const consent = visibleReview && prepared ? approval?.(visibleReview, prepared) : undefined;
-  return <Surface sheet open title={title} description={description} onOpenChange={open => { if (!open && !busy) onClose(); }} className="financial-sheet">
-    {pending ? <section className="financial-form"><h3>Tentativa pendente</h3><p>O registro pode ter sido confirmado. Recuperar esta tentativa usa os mesmos dados e evita duplicação.</p>{error && <p ref={errorRef} tabIndex={-1} role="alert" className="error">{error}</p>}<Button disabled={busy} onClick={() => void confirm(pending)}>{busy ? "Conferindo…" : "Conferir tentativa pendente"}</Button></section> : <form className="financial-form" onSubmit={event => void preview(event)}>
+  const actions = <div className="form-actions">
+    <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancelar</Button>
+    {prepared && visibleReview
+      ? <Button type="button" disabled={busy || !confirmed} onClick={() => void confirm(consent ? consent.apply(prepared) : prepared)}>{busy ? "Registrando…" : confirmLabel}</Button>
+      : <Button type="submit" form={formId} disabled={busy}>{busy ? "Conferindo…" : "Conferir prévia"}</Button>}
+  </div>;
+  return <Surface sheet={!compact} fixedFooter={compact} open title={title} description={description} mobileFocusHeading={compact} onOpenChange={open => { if (!open && !busy) onClose(); }} className={compact ? "financial-sheet financial-receipt-dialog" : "financial-sheet"}>
+    {pending ? <section className="financial-form"><h3>Tentativa pendente</h3><p>O registro pode ter sido confirmado. Recuperar esta tentativa usa os mesmos dados e evita duplicação.</p>{error && <p ref={errorRef} tabIndex={-1} role="alert" className="error">{error}</p>}<Button disabled={busy} onClick={() => void confirm(pending)}>{busy ? "Conferindo…" : "Conferir tentativa pendente"}</Button></section> : <form id={formId} className="financial-form" onSubmit={event => void preview(event)}>
       <fieldset disabled={busy} onChange={invalidate} onClick={event=>{if((event.target as HTMLElement).closest("button"))invalidate();}}>{children}</fieldset>
       {error && <p ref={errorRef} tabIndex={-1} role="alert" className="error">{error}</p>}
       {visibleReview && <><div ref={reviewRef} tabIndex={-1}><FinancialReview value={visibleReview} members={data.members} /></div><label className="financial-check"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />{consent?.label ?? "Conferi os valores, participantes e efeitos deste registro."}</label></>}
-      <div className="form-actions"><Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancelar</Button>{prepared && visibleReview ? <Button type="button" disabled={busy || !confirmed} onClick={() => void confirm(consent ? consent.apply(prepared) : prepared)}>{busy ? "Registrando…" : confirmLabel}</Button> : <Button type="submit" disabled={busy}>{busy ? "Conferindo…" : "Conferir prévia"}</Button>}</div>
+      {compact ? <SurfaceFooter>{actions}</SurfaceFooter> : actions}
     </form>}
   </Surface>;
 }

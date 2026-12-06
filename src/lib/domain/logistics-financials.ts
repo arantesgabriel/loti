@@ -18,7 +18,27 @@ export function projectLegacyPackageCharge(snapshot:unknown){
   const saved=legacyChargeSchema.parse(snapshot),free={value:{state:"no_charge" as const,amountCents:null},paymentMethod:null,feeBps:null,paymentStatus:"pending" as const};
   const charge={value:saved.value,paymentMethod:saved.paymentMethod,feeBps:saved.feeBps,paymentStatus:saved.paymentStatus};
   const projection=calculateCostTracking({requirePackageCoverage:false,items:saved.items.map(i=>({id:i.costItemId,itemOrder:i.allocationOrder,quantity:i.quantity,effectivePrice:free.value,chinaFreight:free.value,participants:i.participants})),productsCharge:{paymentMethod:"pix",feeBps:0,paymentStatus:"paid"},packages:[{id:"legacy",name:"Encargo legado",packageOrder:0,logisticsStatus:"preparing",items:saved.items,brazilFreight:saved.chargeType==="brazil_freight"?charge:free,customs:saved.chargeType==="customs"?charge:free}]});
-  return {chargeType:saved.chargeType,knownCents:projection.summary.partialCents,finalCents:projection.summary.totalCents,items:projection.items.map(i=>({costItemId:i.id,amountCents:i.partialCents,components:i.components.filter(c=>c.name.includes(" · ") && (saved.chargeType==="customs"?c.name.startsWith("Receita"):!c.name.startsWith("Receita"))).map(c=>({name:c.name.split(" · ")[0],amountCents:c.amountCents,people:saved.items.find(x=>x.costItemId===i.id)!.participants.map((p,index)=>({personId:p.personId,amountCents:c.amountCents===null?null:splitByWeights(c.amountCents,saved.items.find(x=>x.costItemId===i.id)!.participants)?.[index]??null}))})),people:i.shares.map(p=>({personId:p.personId,amountCents:p.partialAmountCents??0}))}))};
+  return {
+    chargeType: saved.chargeType,
+    knownCents: projection.summary.partialCents,
+    finalCents: projection.summary.totalCents,
+    items: projection.items.map(item => {
+      const captured = saved.items.find(row => row.costItemId === item.id)!;
+      const components = item.components
+        .filter(row => row.name.includes(" · ") && (saved.chargeType === "customs" ? row.name.startsWith("Receita") : !row.name.startsWith("Receita")))
+        .map(row => {
+          const amounts = row.amountCents === null ? null : splitByWeights(row.amountCents, captured.participants);
+          return {
+            name: row.name.split(" · ")[0], amountCents: row.amountCents,
+            people: captured.participants.map((person, index) => ({ personId: person.personId, amountCents: amounts?.[index] ?? null })),
+          };
+        });
+      return {
+        costItemId: item.id, capturedQuantity: captured.quantity, amountCents: item.partialCents, components,
+        people: item.shares.map(row => ({ personId: row.personId, amountCents: row.partialAmountCents ?? 0 })),
+      };
+    }),
+  };
 }
 
 /** Immutable charge events permanently transfer ownership, including a return to pending. */

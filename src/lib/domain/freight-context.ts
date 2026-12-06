@@ -65,6 +65,9 @@ export async function freightWrite<T extends object>(db: AppDatabase, actorId: s
     return await logisticsTransaction(() => db.transaction(async tx => {
       const context = await freightContext(tx, actorId, packageId, workspaceId, sharedOnly);
       if (!previewOnly) { const previous = await prior(tx); if (previous) return previous; }
+      if (context.pkg.financialClosedAt) {
+        throw financialConflict("Reabra os custos para alterar o financeiro deste pacote.", "PACKAGE_FINANCIAL_CLOSED");
+      }
       const operationId = randomUUID();
       if (!previewOnly) await tx.insert(s.financialOperations).values({ id: operationId, workspaceId, operationType: type, idempotencyKey: command.idempotencyKey, payloadHash: hash, actorId, occurredAt: new Date(command.occurredAt), recordedAt: new Date(), reason: command.reason, contextJson: JSON.stringify({ packageId }) });
       // Operations are append-only: the result is recovered through normalized
